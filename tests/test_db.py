@@ -203,6 +203,18 @@ def test_event_vote_tally_and_attendance():
     assert db.delete_event(eid, user)[0]
 
 
+def test_attendance_without_vote_does_not_break_tally():
+    user = make_user()
+    ok, _, eid = db.create_event(user, "참석만 체크", "번개", logic.today_kst(), "20:00", "수원천", "",
+                                 course_options=["수원천 러닝코스"])
+    assert ok
+    ok, msg = db.check_event_attendance(eid, user)
+    assert ok, msg
+    tally = db.event_tally(eid)  # 과거 KeyError 회귀 방지
+    assert tally["rsvp"]["참석"] == ["효민"]
+    assert tally["tally"] == {}
+
+
 def test_bamboo_anonymity_like_comment_delete():
     user = make_user()
     other = make_user("other", "둘째", "SW팀")

@@ -115,6 +115,8 @@ def render(user: dict):
         if st.button("📅 오늘 출석 체크", key="my_attend", use_container_width=True,
                      disabled=db.has_checked_in(uid)):
             ok, msg, _ = db.check_in(uid)
+            if ok:
+                db.evaluate_user_badges(user)
             flash(msg, "success" if ok else "info")
             st.rerun()
     with c2:

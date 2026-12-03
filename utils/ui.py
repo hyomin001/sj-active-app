@@ -385,7 +385,7 @@ def badge_grid(badges: list[dict], show_locked: bool = True) -> str:
 
 
 def leader_row(rank: int, nickname: str, dept: str, value: str, sub: str = "", is_me: bool = False,
-               avatar_html: str = "") -> str:
+               avatar_html: str = "", level: int = 0) -> str:
     rank_cls = "g1" if rank == 1 else ("g2" if rank == 2 else ("g3" if rank == 3 else ""))
     medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, str(rank))
     bg = "border-color:rgba(182,255,59,.45);background:rgba(182,255,59,.06)" if is_me else ""
@@ -394,7 +394,7 @@ def leader_row(rank: int, nickname: str, dept: str, value: str, sub: str = "", i
   <div class="sj-rank {rank_cls}">{medal}</div>
   {avatar_html or avatar(nickname)}
   <div style="flex:1;min-width:0">
-    <div class="t">{esc(nickname)} {'<span class="sj-chip volt">나</span>' if is_me else ''}</div>
+    <div class="t">{esc(nickname)} {f'<span class="sj-lv">Lv.{level}</span>' if level else ''} {'<span class="sj-chip volt">나</span>' if is_me else ''}</div>
     <div class="m">{esc(dept)}{(' · ' + esc(sub)) if sub else ''}</div>
   </div>
   <div style="font-weight:900;font-size:15px;white-space:nowrap">{value}</div>

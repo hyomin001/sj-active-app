@@ -95,14 +95,21 @@ def render(user: dict):
         _upload_form(user)
         st.caption("업로드 시 최대 1600px로 줄이고 JPEG로 압축해 용량을 아껴요.")
 
-    c1, c2 = st.columns(2)
+    all_photos = db.list_photos(limit=300)
+    c1, c2, c3 = st.columns(3)
     with c1:
         tag = st.selectbox("모임 태그", tags, key="gal_tag")
     with c2:
-        months = ["전체"] + sorted({p["date"][:7] for p in db.list_photos(limit=200)}, reverse=True)
+        months = ["전체"] + sorted({p["date"][:7] for p in all_photos}, reverse=True)
         month = st.selectbox("월", months, key="gal_month")
+    with c3:
+        dates = ["전체"] + sorted({p["date"] for p in all_photos}, reverse=True)
+        date_pick = st.selectbox("날짜", dates, key="gal_date",
+                                 format_func=lambda d: d if d == "전체" else d[5:])
 
-    photos = db.list_photos("" if tag == "전체" else tag, "" if month == "전체" else month, limit=60)
+    photos = db.list_photos("" if tag == "전체" else tag,
+                            "" if month == "전체" else month,
+                            "" if date_pick == "전체" else date_pick, limit=60)
     if not photos:
         st.markdown(ui.empty("🖼️", "조건에 맞는 사진이 없어요. 첫 사진을 올려보세요!"), unsafe_allow_html=True)
         return

@@ -365,11 +365,15 @@ def delete_own_account(user_id, password):
 # 접속 현황
 # ============================================================
 def touch_presence(user: dict):
-    get_db().presence.update_one(
-        {"user_id": user["id"]},
-        {"$set": {"nickname": user["nickname"], "last_seen": _now()}},
-        upsert=True,
-    )
+    try:
+        get_db().presence.update_one(
+            {"user_id": user["id"]},
+            {"$set": {"nickname": user["nickname"], "last_seen": _now()}},
+            upsert=True,
+        )
+    except DuplicateKeyError:
+        # 동시에 두 세션이 처음 접속할 때의 upsert 경합은 무시해도 된다
+        pass
 
 
 def active_user_count(minutes: int = 5) -> int:
@@ -828,11 +832,13 @@ def add_photo(user: dict, raw: bytes, caption: str, meet_tag: str = "", date_str
     return True, "사진을 올렸어요! +25 EXP", str(res.inserted_id)
 
 
-def list_photos(meet_tag: str = "", month: str = "", limit: int = 40) -> list:
+def list_photos(meet_tag: str = "", month: str = "", date_str: str = "", limit: int = 40) -> list:
     q = {}
     if meet_tag and meet_tag != "전체":
         q["meet_tag"] = meet_tag
-    if month:
+    if date_str:
+        q["date"] = date_str
+    elif month:
         q["date"] = {"$regex": f"^{re.escape(month)}"}
     return list(get_db().photos.find(q, {"data": 0}).sort("created_at", DESCENDING).limit(limit))
 
@@ -981,10 +987,11 @@ def event_tally(event_id) -> dict:
     tally = {}
     rsvp = {"참석": [], "미정": [], "불참": []}
     for v in votes:
-        rsvp.setdefault(v.get("rsvp", "미정"), []).append(v["nickname"])
+        nick = v.get("nickname") or "알수없음"
+        rsvp.setdefault(v.get("rsvp") or "미정", []).append(nick)
         for _, names in (v.get("picks") or {}).items():
             for n in names:
-                tally.setdefault(n, []).append(v["nickname"])
+                tally.setdefault(n, []).append(nick)
     return {"tally": tally, "rsvp": rsvp, "votes": votes}
 
 
@@ -995,9 +1002,12 @@ def check_event_attendance(event_id, user: dict):
         return False, "일정을 찾을 수 없어요."
     if ev["date"] > logic.today_kst():
         return False, "모임 날짜가 지난 뒤에 체크할 수 있어요."
-    res = get_db().votes.update_one(
+    get_db().votes.update_one(
         {"event_id": str(event_id), "user_id": user["id"]},
-        {"$set": {"attended": True, "attended_at": _now()}}, upsert=True)
+        {"$set": {"attended": True, "attended_at": _now()},
+         "$setOnInsert": {"nickname": user["nickname"], "picks": {}, "rsvp": "참석",
+                          "created_at": _now()}},
+        upsert=True)
     added, _ = add_exp(user["id"], 30, 15, kind="attend", dedupe=f"attend:{event_id}:{user['id']}")
     return (True, "참석 체크 완료! +30 EXP") if added else (True, "이미 참석 체크를 했어요.")
 
@@ -1310,6 +1320,11 @@ def my_rivals(user_id, week: Optional[str] = None) -> list:
 def settle_past_rivals():
     """지난 주에 끝난 대결을 자동 정산해 전적(rival_history)에 남긴다."""
     current_week = logic.week_key()
+    # 지난 주에 수락되지 않은 신청은 만료
+    get_db().rivals.update_many(
+        {"week": {"$lt": current_week}, "status": "수락대기"},
+        {"$set": {"status": "만료"}},
+    )
     docs = list(get_db().rivals.find({"settled": False, "week": {"$lt": current_week},
                                       "status": "진행중"}))
     for d in docs:

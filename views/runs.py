@@ -55,6 +55,7 @@ def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: 
         st.markdown(ui.empty("🏁", "아직 순위가 없어요. 첫 기록을 남겨보세요!"), unsafe_allow_html=True)
         return
     mine = next((r for r in rows if r["user_id"] == uid), None)
+    levels = {r["user_id"]: r["level"] for r in db.ranking_levels(1000)}
     html_rows = []
     for r in rows[:20]:
         if level:
@@ -67,7 +68,8 @@ def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: 
             if pace:
                 sub = f'{logic.fmt_km(r.get("km"))}km · {r.get("date","")[5:]}'
         html_rows.append(ui.leader_row(r["rank"], r["nickname"], r.get("department", ""), value,
-                                       sub, r["user_id"] == uid))
+                                       sub, r["user_id"] == uid,
+                                       level=levels.get(r["user_id"], 0)))
     st.markdown(f'<div class="sj-list">{"".join(html_rows)}</div>', unsafe_allow_html=True)
     if mine and mine["rank"] > 20:
         st.caption(f'내 순위: {mine["rank"]}위')

@@ -84,7 +84,7 @@ sj-active-app/
 │   ├── ui.py                   # 다크·스포티 테마 CSS + 공용 HTML 조각
 │   └── flash.py                # 화면 전환 후 1회 알림
 ├── assets/fonts/               # NanumGothic Regular/Bold (카드 렌더링용, 레포 포함)
-├── tests/                      # pytest 39개 (로직·뱃지·카드·DB(mongomock))
+├── tests/                      # pytest 40개 (로직·뱃지·카드·DB(mongomock))
 ├── docs/hyomin-landing-snippet.html  # hyomin-landing 4번째 카드 스니펫
 ├── .streamlit/config.toml      # 다크 테마
 ├── .streamlit/secrets.toml.example
@@ -154,13 +154,13 @@ streamlit run app.py
 
 ```bash
 python -m pytest tests -q
-# 39 passed
+# 40 passed
 ```
 
 - `tests/test_logic.py` — 페이스/시간 변환, 레벨 곡선(총 52,470 EXP), 스트릭, 챌린지, N빵 정산, 라이벌 판정, 랭킹 동점 처리
 - `tests/test_badges.py` — 뱃지 52종 카탈로그·획득 판정(경계값, 페이스 없음, 중복 지급 방지)
 - `tests/test_card.py` — 1080×1920 PNG 생성, 극단값(초장문·0.3km) 렌더링
-- `tests/test_db.py` — mongomock으로 회원가입/초대코드, 러닝·랭킹, 출석, 미션, 톡 EXP 상한, 사진 리사이즈, 일정·투표, 익명성, 칭찬, 라이벌 자동 정산, 뱃지, 관리자 기능 (39개 전체)
+- `tests/test_db.py` — mongomock으로 회원가입/초대코드, 러닝·랭킹, 출석, 미션, 톡 EXP 상한, 사진 리사이즈, 일정·투표(투표 없이 참석 체크만 해도 명단이 깨지지 않는 회귀 포함), 익명성, 칭찬, 라이벌 자동 정산, 뱃지, 관리자 기능 (40개 전체)
 
 ---
 
@@ -180,6 +180,7 @@ python -m pytest tests -q
 - MongoDB Atlas (`pymongo`, `dnspython`)
 - Pillow (이미지 리사이즈·카드 렌더링)
 - 표준 라이브러리만으로 구현한 PBKDF2 인증 (별도 C 확장 불필요)
+- 한글 카드 폰트: **나눔고딕**(Naver, SIL Open Font License 1.1) — `assets/fonts/`에 포함
 
 ---
 
