@@ -1307,7 +1307,9 @@ def rival_week_stats(user_id, week: Optional[str] = None) -> dict:
     runs = list(get_db().runs.find({"user_id": str(user_id),
                                     "date": {"$gte": monday.isoformat(), "$lte": sunday}}))
     km = sum(logic.to_float(r.get("distance_km"), 0) or 0 for r in runs)
-    paces = [r["pace_sec"] for r in runs if r.get("pace_sec")]
+    # 페이스 타이브레이크는 1km 이상 기록만 (0.1km 스프린트로 이기는 것 방지)
+    paces = [r["pace_sec"] for r in runs
+             if r.get("pace_sec") and (logic.to_float(r.get("distance_km"), 0) or 0) >= 1]
     return {"km": round(km, 1), "runs": len(runs), "best_pace": min(paces) if paces else None}
 
 
