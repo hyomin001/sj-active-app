@@ -575,6 +575,20 @@ def ranking_month_count(month: Optional[str] = None, limit: int = 100) -> list:
     return logic.rank_rows(rows, "runs")[:limit]
 
 
+def ranking_total_count(limit: int = 100) -> list:
+    """전체 기간 러닝 기록 횟수 랭킹."""
+    counts = {}
+    for r in get_db().runs.find({}, {"user_id": 1}):
+        counts[r["user_id"]] = counts.get(r["user_id"], 0) + 1
+    users = users_map(counts.keys())
+    rows = [
+        {"user_id": uid, "nickname": users.get(uid, {}).get("nickname", "알수없음"),
+         "department": users.get(uid, {}).get("department", "기타"), "runs": c}
+        for uid, c in counts.items()
+    ]
+    return logic.rank_rows(rows, "runs")[:limit]
+
+
 def ranking_total_distance(limit: int = 100) -> list:
     totals = {}
     for r in get_db().runs.find({}, {"user_id": 1, "distance_km": 1}):

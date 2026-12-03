@@ -168,8 +168,8 @@ def render(user: dict):
         _record_form(user)
 
     with tab_rank:
-        sub1, sub2, sub3, sub4, sub5 = st.tabs(
-            ["이번 달 거리", "전체 거리", "기록 횟수", "최고 페이스", "레벨 · 포인트"])
+        sub1, sub2, sub3, sub4, sub5, sub6 = st.tabs(
+            ["이번 달 거리", "전체 거리", "이번 달 횟수", "전체 횟수", "최고 페이스", "레벨 · 포인트"])
         with sub1:
             _rank_block(db.ranking_month_distance(), "km", uid)
         with sub2:
@@ -177,9 +177,11 @@ def render(user: dict):
         with sub3:
             _rank_block(db.ranking_month_count(), "runs", uid, suffix="회")
         with sub4:
+            _rank_block(db.ranking_total_count(), "runs", uid, suffix="회")
+        with sub5:
             st.caption("3km 이상 기록의 최고 페이스 기준이에요.")
             _rank_block(db.ranking_best_pace(), "pace_sec", uid, pace=True)
-        with sub5:
+        with sub6:
             _rank_block(db.ranking_levels(), "level", uid, level=True)
 
     with tab_mine:
