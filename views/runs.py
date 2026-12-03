@@ -130,15 +130,20 @@ def _card_maker(user: dict):
                for r in runs}
     label = st.selectbox("카드로 만들 기록", list(options.keys()), key="card_run_pick")
     run = options[label]
-    prog = db.get_progress(user["id"])
-    month_km = sum(logic.to_float(r.get("distance_km"), 0) or 0 for r in runs if logic.in_month(r["date"]))
-    streak = logic.streak_from_dates([r["date"] for r in runs])
-    png = card.generate_story_card(run, user, prog, month_km, streak)
-    st.image(png, use_container_width=True)
-    st.download_button("⬇️ 1080x1920 스토리 카드 저장", data=png,
-                       file_name=f"sjactive_{run['date']}_{run['distance_km']}km.png",
-                       mime="image/png", use_container_width=True, type="primary")
-    st.caption("인스타 스토리에 올리면 딱 맞는 1080x1920 크기예요.")
+    cache_key = f"story_card_{run['_id']}"
+    if st.button("🃏 카드 생성", key="make_story_card", type="primary", use_container_width=True):
+        prog = db.get_progress(user["id"])
+        month_km = sum(logic.to_float(r.get("distance_km"), 0) or 0
+                       for r in runs if logic.in_month(r["date"]))
+        streak = logic.streak_from_dates([r["date"] for r in runs])
+        st.session_state[cache_key] = card.generate_story_card(run, user, prog, month_km, streak)
+    if st.session_state.get(cache_key):
+        png = st.session_state[cache_key]
+        st.image(png, use_container_width=True)
+        st.download_button("⬇️ 1080x1920 스토리 카드 저장", data=png,
+                           file_name=f"sjactive_{run['date']}_{run['distance_km']}km.png",
+                           mime="image/png", use_container_width=True, type="primary")
+        st.caption("인스타 스토리에 올리면 딱 맞는 1080x1920 크기예요.")
 
 
 def render(user: dict):

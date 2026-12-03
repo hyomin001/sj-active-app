@@ -150,11 +150,16 @@ def render(user: dict):
     # ---- 프로필 카드 ----
     st.markdown(ui.section("🃏 프로필 카드", "내 레벨·전적을 1080x1920 카드로"), unsafe_allow_html=True)
     with st.expander("카드 미리보기 · 저장"):
-        png = card.generate_level_card(user, prog, stats, len(owned), len(BADGES))
-        st.image(png, use_container_width=True)
-        st.download_button("⬇️ 프로필 카드 저장", data=png,
-                           file_name=f"sjactive_profile_Lv{prog['level']}.png", mime="image/png",
-                           use_container_width=True, type="primary")
+        if st.button("🃏 프로필 카드 생성", key="make_level_card", type="primary",
+                     use_container_width=True):
+            st.session_state["level_card_png"] = card.generate_level_card(
+                user, prog, stats, len(owned), len(BADGES))
+        if st.session_state.get("level_card_png"):
+            png = st.session_state["level_card_png"]
+            st.image(png, use_container_width=True)
+            st.download_button("⬇️ 프로필 카드 저장", data=png,
+                               file_name=f"sjactive_profile_Lv{prog['level']}.png", mime="image/png",
+                               use_container_width=True, type="primary")
 
     # ---- EXP 규칙 ----
     with st.expander("📘 EXP · 포인트 적립 규칙"):

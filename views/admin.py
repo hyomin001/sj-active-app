@@ -16,13 +16,8 @@ def _members():
                  f'({u.get("points",0):,}P)')
         with st.expander(label):
             st.caption(f'@{u["username"]} · 가입 {u["created_at"].strftime("%Y-%m-%d")} · '
-                       f'#{u.get("join_order","?")} · EXP {u.get("exp",0):,}')
-            stats = db.compute_user_stats(u)
-            st.markdown(ui.stats([
-                ("누적", f'{logic.fmt_km(stats["total_km"])}km', f'{stats["run_count"]}회'),
-                ("최고 페이스", logic.fmt_pace(stats["best_pace_sec"]), "3km+"),
-                ("뱃지", f'{len(db.owned_badge_ids(str(u["_id"])))}', "개"),
-            ], 3), unsafe_allow_html=True)
+                       f'#{u.get("join_order","?")} · EXP {u.get("exp",0):,} · '
+                       f'뱃지 {len(db.owned_badge_ids(str(u["_id"])))}개')
             c1, c2 = st.columns(2)
             with c1:
                 if st.button("🔑 비밀번호 초기화", key=f"reset_{u['_id']}", use_container_width=True):
