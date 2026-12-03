@@ -1,0 +1,497 @@
+# -*- coding: utf-8 -*-
+"""SJ Active 공용 UI: 테마 CSS와 재사용 HTML 조각.
+
+화면 코드(app.py, views/*.py)는 st.markdown(ui.xxx(...), unsafe_allow_html=True)로 쓴다.
+사용자 입력이 들어가는 곳은 반드시 html.escape를 거친다.
+"""
+from __future__ import annotations
+
+import html
+
+import streamlit as st
+
+from utils import logic
+
+VOLT = "#B6FF3B"
+CYAN = "#38E1FF"
+CORAL = "#FF6B6B"
+GOLD = "#FFC93A"
+MUTED = "#8A99A0"
+
+BASE_CSS = """
+<style>
+:root{
+  --bg:#0A0D10; --surface:#131A1E; --surface2:#182126; --line:rgba(255,255,255,.08);
+  --text:#F2F5EF; --muted:#8A99A0; --volt:#B6FF3B; --cyan:#38E1FF; --coral:#FF6B6B; --gold:#FFC93A;
+}
+html, body, .stApp, [data-testid="stAppViewContainer"]{
+  background: radial-gradient(1200px 700px at 85% -10%, rgba(182,255,59,.10), transparent 60%),
+              radial-gradient(900px 600px at -10% 110%, rgba(56,225,255,.08), transparent 55%),
+              #0A0D10 !important;
+  color: var(--text);
+}
+[data-testid="stHeader"], [data-testid="stToolbar"], footer, #MainMenu { display:none !important; }
+[data-testid="stSidebar"], [data-testid="collapsedControl"] { display:none !important; }
+.block-container{
+  max-width: 760px !important;
+  padding-top: 1.1rem !important;
+  padding-bottom: 7.2rem !important;
+}
+* { box-sizing: border-box !important; }
+h1,h2,h3,h4,h5 { color: var(--text) !important; letter-spacing:-.02em; }
+p, li, span, label, div { color: inherit; }
+a { color: var(--volt); text-decoration: none; }
+hr { border-color: var(--line) !important; }
+[data-testid="stCaptionContainer"], .stCaption { color: var(--muted) !important; font-size: 12.5px !important; }
+div[data-testid="stMarkdownContainer"] p { overflow-wrap:anywhere; }
+
+/* ---------- Streamlit 기본 요소 다크/스포티 스킨 ---------- */
+.stButton > button, .stFormSubmitButton > button, .stDownloadButton > button{
+  border-radius: 14px !important; border: 1px solid var(--line) !important;
+  background: #182126 !important; color: var(--text) !important;
+  font-weight: 700 !important; min-height: 44px; transition: all .15s ease;
+  padding: 8px 10px !important;
+}
+.stButton > button:hover, .stFormSubmitButton > button:hover, .stDownloadButton > button:hover{
+  border-color: rgba(182,255,59,.55) !important; color: var(--volt) !important;
+  transform: translateY(-1px);
+}
+.stButton > button[kind="primary"], .stFormSubmitButton > button[kind="primary"]{
+  background: linear-gradient(135deg, #C8FF55, #9BE81F) !important;
+  color: #0B1206 !important; border: none !important;
+  box-shadow: 0 8px 24px rgba(182,255,59,.18);
+}
+.stButton > button[kind="primary"]:hover{ color:#0B1206 !important; filter:brightness(1.05); }
+
+div[data-testid="stTextInput"] input, div[data-testid="stNumberInput"] input,
+div[data-testid="stDateInput"] input, div[data-testid="stTimeInput"] input,
+div[data-testid="stTextArea"] textarea, div[data-baseweb="select"] > div{
+  background: #141C20 !important; border-color: var(--line) !important;
+  color: var(--text) !important; border-radius: 12px !important;
+}
+div[data-testid="stTextInput"] input:focus, div[data-testid="stTextArea"] textarea:focus{
+  border-color: rgba(182,255,59,.6) !important;
+}
+div[data-baseweb="select"] span { color: var(--text) !important; }
+div[data-testid="stFileUploader"] section{
+  background:#141C20 !important; border:1px dashed rgba(255,255,255,.16) !important; border-radius:16px !important;
+}
+div[data-testid="stExpander"]{
+  background: #11181C !important; border: 1px solid var(--line) !important; border-radius: 16px !important;
+  overflow: hidden;
+}
+div[data-testid="stExpander"] summary{ padding: 12px 14px !important; font-weight: 700; }
+div[data-baseweb="tab-list"]{ gap: 6px; background: transparent; overflow-x:auto; scrollbar-width:none; }
+div[data-baseweb="tab-list"]::-webkit-scrollbar{ display:none; }
+button[data-baseweb="tab"]{
+  background:#141C20 !important; border-radius: 999px !important; padding: 8px 14px !important;
+  color: var(--muted) !important; font-size: 13.5px !important; border:1px solid var(--line) !important;
+}
+button[data-baseweb="tab"][aria-selected="true"]{
+  background: rgba(182,255,59,.14) !important; color: var(--volt) !important;
+  border-color: rgba(182,255,59,.4) !important;
+}
+div[data-testid="stAlert"]{ border-radius: 14px !important; }
+div[data-testid="stMetric"]{ background:#131A1E; border:1px solid var(--line); border-radius:16px; padding:12px; }
+
+/* ---------- 상단 앱바 / 하단 내비 ---------- */
+.sj-appbar{ display:flex; align-items:center; justify-content:space-between; gap:10px; margin: 0 0 14px 0; }
+.sj-brand{ display:flex; align-items:center; gap:9px; }
+.sj-dot{ width:11px; height:11px; border-radius:50%; background:var(--volt); box-shadow:0 0 14px rgba(182,255,59,.9); }
+.sj-logo{ font-weight:900; letter-spacing:.16em; font-size:15px; }
+.sj-sub{ font-size:10.5px; color:var(--muted); letter-spacing:.04em; margin-top:1px; }
+.sj-userchip{
+  display:flex; align-items:center; gap:7px; background:#141C20; border:1px solid var(--line);
+  border-radius:999px; padding:6px 11px 6px 7px; font-size:12px; white-space:nowrap;
+}
+.sj-lv{ background:rgba(182,255,59,.16); color:var(--volt); font-weight:900; border-radius:999px;
+  padding:3px 8px; font-size:11px; }
+
+div[class*="st-key-mainnav"]{
+  position: fixed !important; left: 50% !important; transform: translateX(-50%) !important;
+  bottom: 10px !important; width: min(750px, calc(100vw - 16px)) !important;
+  z-index: 999 !important; background: rgba(10,13,16,.93) !important;
+  border: 1px solid rgba(255,255,255,.09) !important; border-radius: 20px !important;
+  padding: 6px !important; box-shadow: 0 12px 34px rgba(0,0,0,.55) !important;
+  backdrop-filter: blur(16px) !important;
+}
+div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{ gap: 3px !important; }
+div[class*="st-key-mainnav"] .stButton > button{
+  min-height: 52px !important; border-radius: 14px !important; font-size: 10.5px !important;
+  padding: 3px 0 !important; line-height: 1.2 !important; background: transparent !important;
+  border: 1px solid transparent !important; color: #9AA8AE !important;
+}
+div[class*="st-key-mainnav"] .stButton > button:hover{ background: rgba(255,255,255,.05) !important; }
+div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
+  background: rgba(182,255,59,.16) !important; color: var(--volt) !important;
+  border: 1px solid rgba(182,255,59,.45) !important; box-shadow: none;
+}
+
+/* ---------- 카드/공통 ---------- */
+.sj-card{ background: linear-gradient(180deg, rgba(24,33,38,.95), rgba(17,24,28,.95));
+  border:1px solid var(--line); border-radius:20px; padding:16px; margin-bottom:12px; }
+.sj-hero{ position:relative; overflow:hidden; border-radius:24px; padding:20px;
+  background: linear-gradient(135deg, rgba(182,255,59,.18), rgba(56,225,255,.06) 55%, rgba(19,26,30,.9));
+  border:1px solid rgba(182,255,59,.24); margin-bottom:14px; }
+.sj-hero:after{ content:""; position:absolute; width:260px; height:260px; border-radius:50%;
+  right:-90px; top:-110px; background: radial-gradient(circle, rgba(182,255,59,.22), transparent 70%); }
+.sj-eyebrow{ font-size:11px; letter-spacing:.16em; color:var(--volt); font-weight:900; text-transform:uppercase; }
+.sj-h1{ font-size:26px; font-weight:900; letter-spacing:-.03em; margin:6px 0 2px; }
+.sj-h2{ font-size:18px; font-weight:900; margin:0 0 8px; }
+.sj-muted{ color:var(--muted); font-size:12.5px; }
+.sj-row{ display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.sj-grid{ display:grid; gap:10px; }
+.sj-g2{ grid-template-columns: repeat(2, minmax(0,1fr)); }
+.sj-g3{ grid-template-columns: repeat(3, minmax(0,1fr)); }
+.sj-g4{ grid-template-columns: repeat(4, minmax(0,1fr)); }
+@media (max-width: 520px){ .sj-g4{ grid-template-columns: repeat(2, minmax(0,1fr)); } }
+.sj-stat{ background:#141C20; border:1px solid var(--line); border-radius:16px; padding:12px 13px; }
+.sj-stat .k{ font-size:10.5px; color:var(--muted); letter-spacing:.06em; font-weight:700; }
+.sj-stat .v{ font-size:20px; font-weight:900; margin-top:3px; letter-spacing:-.02em; }
+.sj-stat .s{ font-size:11px; color:var(--muted); margin-top:2px; }
+.sj-chip{ display:inline-flex; align-items:center; gap:5px; background:rgba(255,255,255,.06);
+  border:1px solid var(--line); border-radius:999px; padding:3px 9px; font-size:11px; font-weight:700; color:#D6DED8; }
+.sj-chip.volt{ background:rgba(182,255,59,.13); color:var(--volt); border-color:rgba(182,255,59,.35); }
+.sj-chip.cyan{ background:rgba(56,225,255,.12); color:var(--cyan); border-color:rgba(56,225,255,.3); }
+.sj-chip.gold{ background:rgba(255,201,58,.13); color:var(--gold); border-color:rgba(255,201,58,.32); }
+.sj-chip.coral{ background:rgba(255,107,107,.12); color:var(--coral); border-color:rgba(255,107,107,.3); }
+.sj-bar{ height:9px; border-radius:999px; background:rgba(255,255,255,.08); overflow:hidden; }
+.sj-bar > i{ display:block; height:100%; border-radius:999px;
+  background: linear-gradient(90deg, #8FE81C, #C9FF63); box-shadow:0 0 12px rgba(182,255,59,.4); }
+.sj-bar.cyan > i{ background: linear-gradient(90deg,#1FB6D8,#6FEBFF); box-shadow:0 0 12px rgba(56,225,255,.35); }
+.sj-divider{ height:1px; background:var(--line); margin:12px 0; }
+.sj-empty{ text-align:center; padding:34px 12px; color:var(--muted); font-size:13px;
+  border:1px dashed rgba(255,255,255,.12); border-radius:18px; }
+.sj-empty .e{ font-size:30px; display:block; margin-bottom:6px; }
+.sj-avatar{ width:38px; height:38px; border-radius:50%; display:flex; align-items:center; justify-content:center;
+  font-weight:900; color:#0B1206; background:linear-gradient(135deg,#C8FF55,#5BA800); flex:0 0 auto; font-size:15px; }
+.sj-avatar.cy{ background:linear-gradient(135deg,#7FEBFF,#1B9DB8); }
+.sj-list{ display:flex; flex-direction:column; gap:8px; }
+.sj-li{ display:flex; align-items:center; gap:11px; background:#141C20; border:1px solid var(--line);
+  border-radius:15px; padding:10px 12px; }
+.sj-li .t{ font-weight:800; font-size:13.5px; }
+.sj-li .m{ font-size:11px; color:var(--muted); margin-top:1px; }
+.sj-rank{ font-weight:900; font-size:14px; width:30px; text-align:center; color:var(--muted); }
+.sj-rank.g1{ color:#FFD447; } .sj-rank.g2{ color:#D7E0E6; } .sj-rank.g3{ color:#E0A06A; }
+.sj-me{ width:64px; height:64px; border-radius:50%; background:linear-gradient(135deg,#C8FF55,#4E9400);
+  color:#0B1206; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:24px; }
+
+/* ---------- 뱃지 ---------- */
+.sj-badges{ display:grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap:8px; }
+@media (max-width: 520px){ .sj-badges{ grid-template-columns: repeat(3, minmax(0,1fr)); } }
+.sj-badge{ text-align:center; border-radius:16px; padding:12px 6px 10px; border:1px solid var(--line);
+  background:#131A1E; position:relative; }
+.sj-badge .e{ font-size:26px; filter:grayscale(1) opacity(.25); }
+.sj-badge .n{ font-size:10.5px; font-weight:800; color:var(--muted); margin-top:5px; }
+.sj-badge.owned{ background:linear-gradient(180deg, rgba(182,255,59,.13), rgba(19,26,30,.9));
+  border-color: rgba(182,255,59,.32); }
+.sj-badge.owned .e{ filter:none; }
+.sj-badge.owned .n{ color:var(--text); }
+.sj-badge .lock{ position:absolute; right:7px; top:6px; font-size:10px; color:var(--muted); }
+
+/* ---------- 톡방 ---------- */
+.sj-chat{ display:flex; flex-direction:column; gap:10px; padding:4px 2px 8px; }
+.sj-msg{ display:flex; gap:8px; align-items:flex-end; }
+.sj-msg.me{ flex-direction:row-reverse; }
+.sj-msg .who{ font-size:10.5px; color:var(--muted); margin-bottom:3px; }
+.sj-bubble{ max-width:78%; padding:9px 12px; border-radius:16px 16px 16px 5px;
+  background:#1B2429; border:1px solid var(--line); font-size:13.5px; line-height:1.45;
+  white-space:pre-wrap; word-break:break-word; }
+.sj-msg.me .sj-bubble{ background:linear-gradient(135deg,#C8FF55,#A6EE2C); color:#0B1206;
+  border:none; border-radius:16px 16px 5px 16px; font-weight:600; }
+.sj-time{ font-size:9.5px; color:#6C7A80; margin:0 3px 2px; }
+.sj-sys{ text-align:center; font-size:11px; color:#9FB0A5; background:rgba(182,255,59,.07);
+  border:1px solid rgba(182,255,59,.16); border-radius:999px; padding:5px 10px; margin:2px auto; max-width:92%; }
+
+/* ---------- 일정/투표 ---------- */
+.sj-event{ border-radius:20px; border:1px solid var(--line); background:linear-gradient(180deg,#161F23,#11181C);
+  padding:15px; margin-bottom:12px; }
+.sj-event .d{ font-size:11px; color:var(--volt); font-weight:900; letter-spacing:.08em; }
+.sj-event .t{ font-size:17px; font-weight:900; margin:4px 0; }
+.sj-vote-row{ display:flex; flex-direction:column; gap:7px; }
+.sj-vote-opt{ display:flex; justify-content:space-between; font-size:12px; padding:7px 10px;
+  background:#11181C; border-radius:10px; border:1px solid var(--line); }
+.sj-rsvp{ display:flex; gap:6px; flex-wrap:wrap; }
+
+/* ---------- 미션 가챠 ---------- */
+.sj-mission{ border-radius:22px; padding:18px; background:
+  linear-gradient(135deg, rgba(255,201,58,.16), rgba(255,107,107,.08) 60%, rgba(19,26,30,.95));
+  border:1px solid rgba(255,201,58,.3); margin-bottom:12px; }
+.sj-mission .big{ font-size:40px; }
+.sj-gacha{ background: repeating-linear-gradient(45deg, rgba(255,201,58,.07) 0 10px, transparent 10px 20px);
+  border:1px dashed rgba(255,201,58,.4); border-radius:18px; padding:14px; text-align:center; }
+
+/* ---------- 라이벌 ---------- */
+.sj-vs{ display:grid; grid-template-columns: 1fr auto 1fr; gap:8px; align-items:center; text-align:center; }
+.sj-vs .vs{ font-weight:900; color:var(--coral); font-size:14px; letter-spacing:.1em; }
+.sj-vs .p{ font-weight:900; font-size:15px; }
+.sj-vs .k{ font-size:11px; color:var(--muted); }
+.sj-duelbar{ display:flex; height:12px; border-radius:999px; overflow:hidden; background:#1B2429; margin:9px 0 4px; }
+.sj-duelbar .a{ background:linear-gradient(90deg,#B6FF3B,#8FE81C); }
+.sj-duelbar .b{ background:linear-gradient(90deg,#38E1FF,#1E9FB8); }
+
+/* ---------- 갤러리 ---------- */
+.sj-gal{ display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; }
+.sj-photo{ border-radius:16px; overflow:hidden; border:1px solid var(--line); background:#11181C; }
+.sj-photo img{ width:100%; height:150px; object-fit:cover; display:block; }
+.sj-photo .cap{ padding:9px 11px; font-size:12px; }
+.sj-photo .meta{ font-size:10.5px; color:var(--muted); margin-top:3px; }
+
+/* ---------- 광장 ---------- */
+.sj-post{ border-radius:18px; border:1px solid var(--line); background:#121A1E; padding:14px; margin-bottom:10px; }
+.sj-post .an{ font-size:11px; color:var(--cyan); font-weight:800; }
+.sj-post .body{ font-size:14px; margin:7px 0; line-height:1.55; white-space:pre-wrap; }
+.sj-post .foot{ font-size:11px; color:var(--muted); display:flex; gap:10px; }
+.sj-comment{ font-size:12px; background:#0F1619; border-radius:10px; padding:7px 9px; margin-top:6px; }
+
+/* ---------- 폼/입력 폭 ---------- */
+div[data-testid="stHorizontalBlock"]{ align-items:flex-start !important; width:100% !important; gap:.5rem !important; }
+div[data-testid="stHorizontalBlock"] > div[data-testid="column"]{ min-width:0 !important; }
+div[data-testid="stTextInput"], div[data-testid="stNumberInput"], div[data-testid="stSelectbox"],
+div[data-testid="stDateInput"], div[data-testid="stTimeInput"], .stButton, .stDownloadButton{ width:100% !important; min-width:0 !important; }
+@media (max-width: 480px){
+  .block-container{ padding-left:.85rem !important; padding-right:.85rem !important; }
+  div[data-testid="stHorizontalBlock"]{ gap:.4rem !important; }
+  .stButton > button{ font-size:13px !important; padding:6px !important; }
+  .sj-h1{ font-size:23px; }
+}
+/* 가로 스크롤 안전장치 */
+html, body, .stApp, section.main, [data-testid="stMain"]{ overflow-x:hidden !important; max-width:100vw; }
+</style>
+"""
+
+
+def apply_theme():
+    st.markdown(BASE_CSS, unsafe_allow_html=True)
+
+
+def esc(text) -> str:
+    return html.escape(str(text or ""))
+
+
+def appbar(user: dict, level: dict, unread: int = 0) -> str:
+    grade = level.get("grade", {})
+    badge = f'<span class="sj-chip coral">💌 {unread}</span>' if unread else ""
+    return f"""
+<div class="sj-appbar">
+  <div class="sj-brand">
+    <span class="sj-dot"></span>
+    <div>
+      <div class="sj-logo">SJ ACTIVE</div>
+      <div class="sj-sub">삼지전자 러닝 & 운동 동호회</div>
+    </div>
+  </div>
+  <div class="sj-userchip">
+    {badge}
+    <span class="sj-lv">Lv.{level.get('level',1)}</span>
+    <span style="font-weight:800">{esc(user.get('nickname',''))}</span>
+    <span class="sj-muted" style="font-size:10.5px">{esc(user.get('department',''))}</span>
+  </div>
+</div>
+"""
+
+
+def hero(eyebrow: str, title: str, sub: str = "", right: str = "") -> str:
+    return f"""
+<div class="sj-hero">
+  <div class="sj-row" style="align-items:flex-start">
+    <div>
+      <div class="sj-eyebrow">{esc(eyebrow)}</div>
+      <div class="sj-h1">{title}</div>
+      <div class="sj-muted">{sub}</div>
+    </div>
+    <div style="text-align:right;position:relative;z-index:1">{right}</div>
+  </div>
+</div>
+"""
+
+
+def stats(items: list[tuple], cols: int = 3) -> str:
+    """[(라벨, 값, 보조문구), ...]"""
+    cells = []
+    for it in items:
+        label = it[0]
+        value = it[1]
+        sub = it[2] if len(it) > 2 else ""
+        cells.append(
+            f'<div class="sj-stat"><div class="k">{esc(label)}</div>'
+            f'<div class="v">{value}</div>'
+            f'<div class="s">{esc(sub)}</div></div>'
+        )
+    return f'<div class="sj-grid sj-g{cols}">{"".join(cells)}</div>'
+
+
+def progress(ratio: float, label: str = "", right: str = "", cls: str = "") -> str:
+    pct = max(0.0, min(1.0, float(ratio or 0))) * 100
+    head = ""
+    if label or right:
+        head = (f'<div class="sj-row" style="margin-bottom:6px">'
+                f'<span class="sj-muted" style="font-weight:700">{esc(label)}</span>'
+                f'<span style="font-size:12px;font-weight:800">{right}</span></div>')
+    return f'{head}<div class="sj-bar {cls}"><i style="width:{pct:.1f}%"></i></div>'
+
+
+def level_bar(info: dict, show_exp: bool = True) -> str:
+    grade = info.get("grade", {})
+    if info.get("is_max"):
+        right = "MAX 👑"
+    else:
+        right = f"{info['exp_in_level']} / {info['exp_needed']} EXP"
+    return f"""
+<div class="sj-row" style="margin-bottom:6px">
+  <div><span class="sj-chip volt">{grade.get('icon','')} Lv.{info.get('level',1)}</span>
+  <span style="font-weight:900;margin-left:6px">{esc(grade.get('name',''))}</span></div>
+  <div class="sj-muted" style="font-size:11px;font-weight:700">{right}</div>
+</div>
+<div class="sj-bar"><i style="width:{info.get('progress',0)*100:.1f}%"></i></div>
+<div class="sj-row" style="margin-top:6px">
+  <span class="sj-muted" style="font-size:11px">{'최고 레벨 달성! 동호회의 전설 👑' if info.get('is_max') else '다음 레벨까지 ' + str(max(0, info.get('exp_needed',0)-info.get('exp_in_level',0))) + ' EXP'}</span>
+  <span class="sj-muted" style="font-size:11px">총 {info.get('total_exp',0):,} EXP · {info.get('points',0):,} P</span>
+</div>
+"""
+
+
+def avatar(nickname: str, cls: str = "") -> str:
+    ch = esc((nickname or "?")[:1])
+    return f'<div class="sj-avatar {cls}">{ch}</div>'
+
+
+def empty(icon: str, text: str) -> str:
+    return f'<div class="sj-empty"><span class="e">{icon}</span>{esc(text)}</div>'
+
+
+def section(title: str, sub: str = "", right: str = "") -> str:
+    return f"""
+<div class="sj-row" style="margin:6px 0 8px">
+  <div><div class="sj-h2">{title}</div>{f'<div class="sj-muted" style="margin-top:-4px">{esc(sub)}</div>' if sub else ''}</div>
+  <div>{right}</div>
+</div>
+"""
+
+
+def badge_grid(badges: list[dict], show_locked: bool = True) -> str:
+    cells = []
+    for b in badges:
+        owned = b.get("owned", False)
+        if not owned and not show_locked:
+            continue
+        cells.append(
+            f'<div class="sj-badge {"owned" if owned else ""}" title="{esc(b.get("desc",""))}">'
+            f'<div class="e">{b.get("emoji","")}</div>'
+            f'<div class="n">{esc(b.get("name",""))}</div>'
+            f'{"" if owned else "<span class=\"lock\">🔒</span>"}</div>'
+        )
+    return f'<div class="sj-badges">{"".join(cells)}</div>'
+
+
+def leader_row(rank: int, nickname: str, dept: str, value: str, sub: str = "", is_me: bool = False,
+               avatar_html: str = "") -> str:
+    rank_cls = "g1" if rank == 1 else ("g2" if rank == 2 else ("g3" if rank == 3 else ""))
+    medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, str(rank))
+    bg = "border-color:rgba(182,255,59,.45);background:rgba(182,255,59,.06)" if is_me else ""
+    return f"""
+<div class="sj-li" style="{bg}">
+  <div class="sj-rank {rank_cls}">{medal}</div>
+  {avatar_html or avatar(nickname)}
+  <div style="flex:1;min-width:0">
+    <div class="t">{esc(nickname)} {'<span class="sj-chip volt">나</span>' if is_me else ''}</div>
+    <div class="m">{esc(dept)}{(' · ' + esc(sub)) if sub else ''}</div>
+  </div>
+  <div style="font-weight:900;font-size:15px;white-space:nowrap">{value}</div>
+</div>
+"""
+
+
+def chat_bubble(msg: dict, is_me: bool, level_label: str = "") -> str:
+    when = msg.get("created_at")
+    try:
+        t = when.strftime("%H:%M")
+    except Exception:
+        t = ""
+    kind = msg.get("kind", "text")
+    icon = {"run": "🏃 ", "event": "📅 ", "rival": "⚔️ "}.get(kind, "")
+    text = esc(msg.get("text", "")).replace("\n", "<br>")
+    if kind != "text":
+        return f'<div class="sj-sys">{icon}{text}</div>'
+    who = "" if is_me else f'<div class="who">{esc(msg.get("nickname",""))} {level_label}</div>'
+    return f"""
+<div class="sj-msg {'me' if is_me else ''}">
+  {'' if is_me else avatar(msg.get('nickname',''), 'cy')}
+  <div>
+    {who}
+    <div class="sj-bubble">{text}</div>
+  </div>
+  <div class="sj-time">{t}</div>
+</div>
+"""
+
+
+def event_card(ev: dict, mine: dict, tally: dict, total_members: int) -> str:
+    d = ev.get("date", "")
+    date_label = f"{int(d[5:7])}/{int(d[8:10])}" if len(d) >= 10 else d
+    rsvp = (tally or {}).get("rsvp", {})
+    going = len(rsvp.get("참석", []))
+    maybe = len(rsvp.get("미정", []))
+    my_badge = ""
+    if mine:
+        cls = {"참석": "volt", "미정": "gold", "불참": "coral"}.get(mine.get("rsvp"), "")
+        my_badge = f'<span class="sj-chip {cls}">{esc(mine.get("rsvp"))}</span>'
+    return f"""
+<div class="sj-event">
+  <div class="sj-row">
+    <span class="d">{esc(ev.get('type',''))} · {date_label} {esc(ev.get('time',''))}</span>
+    {my_badge}
+  </div>
+  <div class="t">{esc(ev.get('title',''))}</div>
+  <div class="sj-muted">📍 {esc(ev.get('place') or '장소 미정')} · 참석 {going}명 · 미정 {maybe}명</div>
+</div>
+"""
+
+
+def mission_card(mission: dict, record: dict, status_html: str = "") -> str:
+    done = bool(record and record.get("done_at"))
+    return f"""
+<div class="sj-mission">
+  <div class="sj-row">
+    <span class="sj-chip gold">🎰 오늘의 미션</span>
+    <span class="sj-chip {'volt' if done else ''}">{'완료 ✅' if done else '도전 중'}</span>
+  </div>
+  <div class="sj-row" style="align-items:center;margin-top:10px">
+    <div class="big">{mission.get('emoji','🎯')}</div>
+    <div style="flex:1">
+      <div style="font-weight:900;font-size:17px">{esc(mission.get('title',''))}</div>
+      <div class="sj-muted">{esc(mission.get('desc',''))}</div>
+    </div>
+  </div>
+  <div class="sj-row" style="margin-top:10px">
+    <span class="sj-chip">+{mission.get('exp',60)} EXP</span>
+    <span class="sj-chip">+{mission.get('point',30)} P</span>
+    {status_html}
+  </div>
+</div>
+"""
+
+
+def duel_card(rival: dict, my_nick: str) -> str:
+    mine, other = rival["mine"], rival["other"]
+    a, b = mine["km"], other["km"]
+    total = a + b
+    aw = 50 if total <= 0 else a / total * 100
+    res = rival.get("result")
+    label = {"win": "우세 🔥", "lose": "열세 🥶", "draw": "동점 ⚖️"}.get(res, "진행 중")
+    return f"""
+<div class="sj-card">
+  <div class="sj-row"><span class="sj-chip coral">⚔️ 이번 주 라이벌</span><span class="sj-chip">{logic.week_label()}</span></div>
+  <div class="sj-vs" style="margin-top:12px">
+    <div><div class="p">{esc(my_nick)}</div><div class="k">나 · {logic.fmt_km(a)}km</div></div>
+    <div class="vs">VS</div>
+    <div><div class="p">{esc(rival['other_nickname'])}</div><div class="k">{logic.fmt_km(b)}km</div></div>
+  </div>
+  <div class="sj-duelbar"><div class="a" style="width:{aw:.1f}%"></div><div class="b" style="width:{100-aw:.1f}%"></div></div>
+  <div class="sj-row">
+    <span class="sj-muted" style="font-size:11px">최고 {logic.fmt_pace(mine['best_pace'])}/km</span>
+    <span class="sj-chip {'volt' if res=='win' else ('coral' if res=='lose' else '')}">{label}</span>
+    <span class="sj-muted" style="font-size:11px">최고 {logic.fmt_pace(other['best_pace'])}/km</span>
+  </div>
+</div>
+"""

@@ -1,0 +1,31 @@
+<!--
+  hyomin-landing (https://hyomin-landing 페이지) 4번째 카드 추가용 스니펫
+  ------------------------------------------------------------------
+  사용 방법
+  1. Streamlit Cloud에 sj-active-app 을 배포하고 앱 URL을 받습니다.
+     예: https://sj-active-app-xxxxxxxx.streamlit.app
+  2. 아래 코드에서 {{SJ_ACTIVE_URL}} 을 실제 URL로 바꿉니다.
+  3. hyomin-landing 저장소의 index.html 에서
+        <div class="card-group"> ... 마지막 카드 ... </div>
+     안의 맨 마지막 카드 바로 뒤(닫는 </div> 앞)에 붙여넣습니다.
+  ※ 클래스(service-card / service-name / service-desc / enter-btn secondary)는
+    기존 카드와 동일해서 별도 CSS 수정 없이 그대로 맞습니다.
+-->
+
+        <div class="service-card">
+            <div class="service-name">🏃 SJ Active</div>
+            <div class="service-desc">
+                삼지전자 러닝·운동 동호회 전용 앱. 러닝 기록·랭킹과 인스타 스토리 카드, 정모 일정·다중 투표,
+                실시간 톡방, 익명 대나무숲·비밀 칭찬, 팀 대항전과 Lv.1~100 뱃지, 미션 가챠·1:1 라이벌까지
+                동호회 생활을 한 곳에서.
+            </div>
+            <a href="{{SJ_ACTIVE_URL}}" class="enter-btn secondary">
+                시작하기
+            </a>
+        </div>
+
+<!--
+  (선택) 카드 순서를 '효민 포털' 다음 2번째로 올리고 싶다면 .service-card.primary
+  클래스를 쓰지 말고 그대로 두면 됩니다. primary 는 파란 강조 카드라서
+  기존 '효민 포털' 카드 하나만 유지하는 편이 보기 좋습니다.
+-->

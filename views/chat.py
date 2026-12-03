@@ -1,0 +1,85 @@
+# -*- coding: utf-8 -*-
+"""동호회 톡방: 전체톡 / 번개모집톡 (카톡 스타일 말풍선 + 자동 새로고침)."""
+import streamlit as st
+
+from utils import db, logic, ui
+from utils.constants import CHAT_ROOMS
+from utils.flash import flash
+
+
+def _level_label(uid: str, users: dict) -> str:
+    info = users.get(uid)
+    if not info:
+        return ""
+    lv = logic.level_info(info.get("exp", 0))["level"]
+    return f'<span class="sj-lv" style="font-size:9px;padding:1px 5px">Lv.{lv}</span>'
+
+
+def _messages_html(room: str, uid: str) -> str:
+    msgs = db.list_messages(room, 60)
+    if not msgs:
+        return ui.empty("💬", "아직 대화가 없어요. 첫 메시지를 남겨보세요!")
+    umap = db.users_map([m["user_id"] for m in msgs])
+    parts, last_date = [], None
+    for m in msgs:
+        d = m["created_at"].strftime("%Y-%m-%d")
+        if d != last_date:
+            label = "오늘" if d == logic.today_kst() else d[5:].replace("-", "/")
+            parts.append(f'<div class="sj-sys" style="background:rgba(255,255,255,.04);border-color:rgba(255,255,255,.08);color:#7D8C92">{label}</div>')
+            last_date = d
+        parts.append(ui.chat_bubble(m, m["user_id"] == uid, _level_label(m["user_id"], umap)))
+    return f'<div class="sj-chat">{"".join(parts)}</div>'
+
+
+def _room(room: str, user: dict):
+    st.caption("5초마다 자동 새로고침돼요 · 새 메시지는 아래에 쌓입니다")
+
+    def draw():
+        st.markdown(_messages_html(room, user["id"]), unsafe_allow_html=True)
+
+    # 메시지 영역만 fragment로 자동 갱신(입력 중인 글자가 지워지지 않도록 입력창은 밖에 둔다)
+    if hasattr(st, "fragment"):
+        @st.fragment(run_every="5s")
+        def _auto():
+            draw()
+        _auto()
+    else:
+        draw()
+
+    c1, c2 = st.columns([1, 3])
+    with c1:
+        if st.button("🔄 새로고침", key=f"refresh_{room}", use_container_width=True):
+            st.rerun()
+    with c2:
+        with st.form(f"chat_form_{room}", clear_on_submit=True):
+            text = st.text_input("메시지", placeholder="메시지를 입력하고 Enter",
+                                 label_visibility="collapsed")
+            sent = st.form_submit_button("보내기", use_container_width=True, type="primary")
+        if sent and text.strip():
+            ok, msg = db.send_message(room, user, text)
+            if not ok:
+                flash(msg, "error")
+            st.rerun()
+
+    with st.expander("🗑 내 메시지 관리"):
+        mine = [m for m in db.list_messages(room, 100) if m["user_id"] == user["id"]][-10:][::-1]
+        if not mine:
+            st.caption("삭제할 내 메시지가 없어요.")
+        else:
+            labels = {f'{m["created_at"].strftime("%m/%d %H:%M")} · {m["text"][:24]}': m for m in mine}
+            pick = st.selectbox("메시지 선택", list(labels.keys()), key=f"delpick_{room}")
+            if st.button("선택한 메시지 삭제", key=f"delmsg_{room}"):
+                ok, msg = db.delete_message(str(labels[pick]["_id"]), user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+
+def render(user: dict):
+    st.markdown(ui.hero("CLUB CHAT", "동호회 톡방", "전체톡에서 수다, 번개모집톡에서 러닝 약속 잡기",
+                        right=f'<span class="sj-chip volt">🟢 {db.active_user_count()}명 접속 중</span>'),
+                unsafe_allow_html=True)
+    t1, t2 = st.tabs(["💬 전체톡", "⚡ 번개모집톡"])
+    with t1:
+        _room(CHAT_ROOMS[0], user)
+    with t2:
+        _room(CHAT_ROOMS[1], user)

@@ -1,0 +1,113 @@
+# -*- coding: utf-8 -*-
+"""활동 사진 갤러리: 업로드(자동 리사이즈/압축) · 모임 태그 필터 · 좋아요 · 댓글 · 신고."""
+import datetime as dt
+
+import streamlit as st
+
+from utils import db, logic, ui
+from utils.flash import flash
+
+
+def _upload_form(user: dict):
+    tags = db.photo_tags() + ["정기모임", "번개", "자유런"]
+    tag_opts = ["태그 없음"] + sorted(set(tags))
+    with st.form("photo_form", clear_on_submit=True):
+        file = st.file_uploader("사진 선택 (JPG · PNG · WEBP)", type=["jpg", "jpeg", "png", "webp"])
+        caption = st.text_input("한 줄 설명", placeholder="예: 광교호수공원 아침런! 날씨 미쳤다", max_chars=120)
+        c1, c2 = st.columns(2)
+        with c1:
+            tag = st.selectbox("모임 태그", tag_opts)
+        with c2:
+            date_str = st.date_input("날짜", value=logic.now_kst().date(), format="YYYY-MM-DD")
+        submitted = st.form_submit_button("📸 갤러리에 올리기 (+25 EXP)", type="primary",
+                                          use_container_width=True)
+    if not submitted:
+        return
+    if not file:
+        flash("사진을 선택해주세요.", "error")
+        return
+    ok, msg, _ = db.add_photo(user, file.read(), caption,
+                              "" if tag == "태그 없음" else tag, date_str.strftime("%Y-%m-%d"))
+    if ok:
+        db.evaluate_user_badges(user)
+    flash(msg, "success" if ok else "error")
+    if ok:
+        st.rerun()
+
+
+def _photo_card(p: dict, user: dict):
+    pid = str(p["_id"])
+    likes = p.get("likes", [])
+    comments = p.get("comments", [])
+    with st.container(border=True):
+        data = db.photo_bytes(pid)
+        if data:
+            st.image(data, use_container_width=True)
+        if p.get("caption"):
+            st.markdown(f'<div style="font-weight:800;font-size:13.5px">{ui.esc(p["caption"])}</div>',
+                        unsafe_allow_html=True)
+        st.caption(f'{p.get("meet_tag") or "자유"} · {p["date"][5:]} · {p["nickname"]} '
+                   f'({p.get("department","")})')
+        c1, c2 = st.columns(2)
+        with c1:
+            liked = user["id"] in likes
+            if st.button(f'{"❤️" if liked else "🤍"} {len(likes)}', key=f"like_{pid}",
+                         use_container_width=True):
+                db.toggle_photo_like(pid, user["id"])
+                st.rerun()
+        with c2:
+            if st.button(f"💬 {len(comments)}", key=f"cmt_toggle_{pid}", use_container_width=True):
+                st.session_state[f"show_cmt_{pid}"] = not st.session_state.get(f"show_cmt_{pid}", False)
+                st.rerun()
+
+        if st.session_state.get(f"show_cmt_{pid}"):
+            for c in comments:
+                st.markdown(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>',
+                            unsafe_allow_html=True)
+            with st.form(f"cmt_{pid}", clear_on_submit=True):
+                txt = st.text_input("댓글", placeholder="따뜻한 한마디", label_visibility="collapsed")
+                if st.form_submit_button("댓글 등록", use_container_width=True) and txt.strip():
+                    ok, msg = db.add_photo_comment(pid, user, txt)
+                    if not ok:
+                        flash(msg, "error")
+                    st.rerun()
+            if p["user_id"] == user["id"] or user.get("is_admin"):
+                if st.button("🗑 사진 삭제", key=f"delphoto_{pid}", use_container_width=True):
+                    ok, msg = db.delete_photo(pid, user)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+            with st.expander("🚨 신고"):
+                reason = st.text_input("신고 사유", key=f"reason_{pid}")
+                if st.button("신고 접수", key=f"report_{pid}"):
+                    ok, msg = db.add_report(user, "photo", pid, reason)
+                    flash(msg, "success")
+                    st.rerun()
+
+
+def render(user: dict):
+    tags = ["전체"] + db.photo_tags()
+
+    st.markdown(ui.hero("PHOTO WALL", "활동 사진 갤러리", "정모·번개 사진을 올리고 함께한 순간을 남겨요",
+                        right=f'<span class="sj-chip volt">📸 {db.get_db().photos.count_documents({})}장</span>'),
+                unsafe_allow_html=True)
+
+    with st.expander("📸 사진 올리기", expanded=False):
+        _upload_form(user)
+        st.caption("업로드 시 최대 1600px로 줄이고 JPEG로 압축해 용량을 아껴요.")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        tag = st.selectbox("모임 태그", tags, key="gal_tag")
+    with c2:
+        months = ["전체"] + sorted({p["date"][:7] for p in db.list_photos(limit=200)}, reverse=True)
+        month = st.selectbox("월", months, key="gal_month")
+
+    photos = db.list_photos("" if tag == "전체" else tag, "" if month == "전체" else month, limit=60)
+    if not photos:
+        st.markdown(ui.empty("🖼️", "조건에 맞는 사진이 없어요. 첫 사진을 올려보세요!"), unsafe_allow_html=True)
+        return
+
+    cols = st.columns(2)
+    for i, p in enumerate(photos):
+        with cols[i % 2]:
+            _photo_card(p, user)

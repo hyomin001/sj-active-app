@@ -1,0 +1,171 @@
+# -*- coding: utf-8 -*-
+"""마이페이지: 프로필 카드, 성장 그래프, 뱃지 요약, 계정 설정."""
+import streamlit as st
+
+from utils import card, db, logic, ui
+from utils.constants import BADGES, DEPARTMENTS, EXP_RULES, SECURITY_QUESTIONS
+from utils.flash import flash
+
+
+def _settings(user: dict):
+    st.markdown(ui.section("⚙️ 계정 설정", ""), unsafe_allow_html=True)
+    with st.expander("✏️ 닉네임 · 소속 변경"):
+        with st.form("profile_form"):
+            nick = st.text_input("닉네임", value=user["nickname"], max_chars=16)
+            known = user["department"] in DEPARTMENTS
+            dept_options = DEPARTMENTS + ["직접 입력"]
+            dept = st.selectbox("소속팀", dept_options,
+                                index=DEPARTMENTS.index(user["department"]) if known else len(DEPARTMENTS))
+            dept_custom = ""
+            if dept == "직접 입력":
+                dept_custom = st.text_input("부서 직접 입력", value="" if known else user["department"])
+            if st.form_submit_button("저장", use_container_width=True):
+                dept = dept_custom.strip() or "기타" if dept == "직접 입력" else dept
+                ok1, m1 = db.change_nickname(user["id"], nick)
+                ok2, m2 = db.change_department(user["id"], dept)
+                flash(m1 if not ok1 else m2, "success" if (ok1 and ok2) else "error")
+                if ok1 or ok2:
+                    st.session_state["user"] = db.refresh_user_session(user)
+                    st.rerun()
+
+    with st.expander("🔒 비밀번호 변경"):
+        with st.form("pw_form", clear_on_submit=True):
+            cur = st.text_input("현재 비밀번호", type="password")
+            new = st.text_input("새 비밀번호 (6자 이상)", type="password")
+            new2 = st.text_input("새 비밀번호 확인", type="password")
+            if st.form_submit_button("변경", use_container_width=True):
+                if new != new2:
+                    flash("새 비밀번호가 서로 달라요.", "error")
+                else:
+                    ok, msg = db.change_password(user["id"], cur, new)
+                    flash(msg, "success" if ok else "error")
+                st.rerun()
+
+    with st.expander("❓ 비밀번호 찾기 보안 질문"):
+        with st.form("sec_form"):
+            q = st.selectbox("질문", SECURITY_QUESTIONS)
+            a = st.text_input("답변")
+            if st.form_submit_button("저장", use_container_width=True):
+                ok, msg = db.set_security_question(user["id"], q, a)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+    with st.expander("🚪 로그아웃 · 탈퇴"):
+        if st.button("로그아웃", use_container_width=True):
+            st.session_state.pop("user", None)
+            st.session_state["page"] = "home"
+            st.rerun()
+        st.caption("탈퇴하면 기록·사진·톡방 메시지가 모두 삭제됩니다. 되돌릴 수 없어요.")
+        with st.form("delete_form"):
+            pw = st.text_input("비밀번호", type="password", key="del_pw")
+            confirm = st.text_input("확인을 위해 '탈퇴'라고 입력", key="del_confirm")
+            if st.form_submit_button("회원 탈퇴", use_container_width=True):
+                if confirm.strip() != "탈퇴":
+                    flash("'탈퇴'라고 정확히 입력해주세요.", "error")
+                    st.rerun()
+                else:
+                    ok, msg = db.delete_own_account(user["id"], pw)
+                    if ok:
+                        st.session_state.pop("user", None)
+                        st.session_state["page"] = "home"
+                        flash(msg, "success")
+                        st.rerun()
+                    flash(msg, "error")
+                    st.rerun()
+
+
+def render(user: dict):
+    uid = user["id"]
+    row = db.get_user_by_id(uid) or user
+    prog = db.get_progress(uid)
+    stats = db.compute_user_stats(row)
+    badges = db.badge_list(uid)
+    owned = [b for b in badges if b["owned"]]
+    grade = prog["grade"]
+
+    st.markdown(f"""
+<div class="sj-card" style="background:linear-gradient(135deg,rgba(182,255,59,.14),rgba(56,225,255,.05) 60%,rgba(19,26,30,.95));border-color:rgba(182,255,59,.22)">
+  <div class="sj-row">
+    <div style="display:flex;gap:12px;align-items:center">
+      <div class="sj-me">{ui.esc(user['nickname'][:1])}</div>
+      <div>
+        <div style="font-weight:900;font-size:20px">{ui.esc(user['nickname'])}</div>
+        <div class="sj-muted">{ui.esc(user['department'])} · @{ui.esc(user['username'])}</div>
+        <div style="margin-top:5px"><span class="sj-chip volt">{grade['icon']} Lv.{prog['level']} {ui.esc(grade['name'])}</span></div>
+      </div>
+    </div>
+    <div style="text-align:right">
+      <div style="font-weight:900;font-size:22px">{prog['points']:,}<span style="font-size:11px">P</span></div>
+      <div class="sj-muted" style="font-size:10.5px">보유 포인트</div>
+    </div>
+  </div>
+  <div style="margin-top:14px">{ui.level_bar(prog)}</div>
+</div>""", unsafe_allow_html=True)
+
+    st.markdown(ui.stats([
+        ("누적 거리", f'{logic.fmt_km(stats["total_km"])}<span style="font-size:12px"> km</span>', f'{stats["run_count"]}회'),
+        ("최고 페이스", logic.fmt_pace(stats["best_pace_sec"]), f'최장 {logic.fmt_km(stats["longest_km"])}km'),
+        ("연속 기록", f'{stats["current_streak"]}<span style="font-size:12px"> 일</span>', f'최장 {stats["max_streak"]}일'),
+        ("뱃지", f'{len(owned)}<span style="font-size:12px"> / {len(badges)}</span>', "수집 현황"),
+    ], 4), unsafe_allow_html=True)
+    st.write("")
+
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("📅 오늘 출석 체크", key="my_attend", use_container_width=True,
+                     disabled=db.has_checked_in(uid)):
+            ok, msg, _ = db.check_in(uid)
+            flash(msg, "success" if ok else "info")
+            st.rerun()
+    with c2:
+        if st.button("🎰 오늘의 미션", key="my_mission", use_container_width=True):
+            st.session_state["page"] = "home"
+            st.rerun()
+
+    # ---- 성장 그래프 ----
+    series = db.growth_series(uid, 30)
+    total30 = sum(d["exp"] for d in series)
+    st.markdown(ui.section("📈 최근 30일 성장", f'+{total30:,} EXP'), unsafe_allow_html=True)
+    st.bar_chart({"EXP": [d["exp"] for d in series]}, height=150, color="#B6FF3B")
+    st.caption(f'미션 {stats["mission_done"]}회 · 출석 {stats["attendance_count"]}회 · '
+               f'라이벌 {stats["rival_wins"]}승 · 칭찬 {stats["praise_received"]}통 받음')
+
+    # ---- 뱃지 요약 ----
+    st.markdown(ui.section("🎖️ 뱃지 컬렉션", f'{len(owned)} / {len(BADGES)} 획득',
+                           right=f'<span class="sj-chip gold">{len(owned)/len(BADGES)*100:.0f}%</span>'),
+                unsafe_allow_html=True)
+    recent = sorted(owned, key=lambda b: b.get("earned_at") or logic.now_kst().replace(tzinfo=None),
+                    reverse=True)[:8]
+    if recent:
+        st.markdown(ui.badge_grid(recent), unsafe_allow_html=True)
+    else:
+        st.markdown(ui.empty("🔒", "아직 뱃지가 없어요. 첫 러닝 기록으로 '첫 발걸음'을 받아보세요!"),
+                    unsafe_allow_html=True)
+    if st.button("🎖️ 뱃지 도감 전체 보기", key="my_badge_all", use_container_width=True):
+        st.session_state["page"] = "club"
+        st.rerun()
+
+    # ---- 프로필 카드 ----
+    st.markdown(ui.section("🃏 프로필 카드", "내 레벨·전적을 1080x1920 카드로"), unsafe_allow_html=True)
+    with st.expander("카드 미리보기 · 저장"):
+        png = card.generate_level_card(user, prog, stats, len(owned), len(BADGES))
+        st.image(png, use_container_width=True)
+        st.download_button("⬇️ 프로필 카드 저장", data=png,
+                           file_name=f"sjactive_profile_Lv{prog['level']}.png", mime="image/png",
+                           use_container_width=True, type="primary")
+
+    # ---- EXP 규칙 ----
+    with st.expander("📘 EXP · 포인트 적립 규칙"):
+        st.caption("레벨이 오를수록 다음 레벨에 필요한 EXP가 조금씩 늘어나요. Lv.100이 만렙!")
+        for name, desc, exp, pt in EXP_RULES:
+            st.markdown(f'**{name}** · {exp} EXP / {pt} P  \n<span style="color:#8A99A0;font-size:12px">{desc}</span>',
+                        unsafe_allow_html=True)
+        st.markdown(f'현재 레벨 필요 EXP: **{prog["exp_in_level"]} / {prog["exp_needed"]}**'
+                    if not prog["is_max"] else "**MAX LEVEL**")
+
+    if user.get("is_admin"):
+        if st.button("🛠 관리자 페이지", key="my_admin", use_container_width=True):
+            st.session_state["page"] = "admin"
+            st.rerun()
+
+    _settings(user)
