@@ -6,6 +6,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import html
 
 import streamlit as st
@@ -257,11 +258,12 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
 .sj-lane .road{ position:relative; flex:1 1 auto; height:24px; border-radius:999px; min-width:54px;
   background: repeating-linear-gradient(90deg, rgba(255,255,255,.10) 0 2px, transparent 2px 30px), #0E1518;
   box-shadow: inset 0 1px 3px rgba(0,0,0,.55); }
-.sj-lane .road .fin{ position:absolute; right:-1px; top:-3px; bottom:-3px; width:3px; border-radius:2px;
+.sj-lane .road .fin{ position:absolute; right:-1px; top:-4px; bottom:-4px; width:5px; border-radius:2px;
   background: repeating-linear-gradient(180deg, #F2F5EF 0 4px, #0A0D10 4px 8px); }
 .sj-lane .road i{ position:absolute; top:50%; transform:translate(-50%,-50%); font-size:17px; font-style:normal;
   filter: drop-shadow(0 2px 4px rgba(0,0,0,.65)); }
-.sj-lane .km{ flex:0 0 46px; text-align:right; font-weight:900; font-size:12px; line-height:1.15; }
+.sj-lane .km{ flex:0 0 54px; text-align:right; font-weight:900; font-size:12px; line-height:1.15; }
+.sj-lane .km small{ font-size:9.5px; font-weight:700; color:var(--muted); margin-left:1px; }
 .sj-lane .km em{ display:block; font-style:normal; font-size:9.5px; color:var(--muted); font-weight:700; }
 @media (max-width:480px){
   .sj-lane{ gap:6px; padding:6px 8px; }
@@ -557,10 +559,13 @@ RUNNER_CHARACTERS = ["🏇", "🐎", "🦄", "🐴", "🐆", "🐇", "🦌", "�
 
 
 def runner_character(user_id) -> str:
-    """회원마다 늘 같은 캐릭터(이모지)를 쓰도록 user_id로 고정 배정한다."""
+    """회원마다 늘 같은 캐릭터(이모지)를 쓰도록 user_id로 고정 배정한다.
+
+    ObjectId는 앞자리가 비슷해 단순 합으로는 겹치기 쉬워 md5 해시로 고르게 나눈다.
+    """
     uid = str(user_id or "")
-    h = sum((i + 1) * ord(ch) for i, ch in enumerate(uid)) if uid else 0
-    return RUNNER_CHARACTERS[h % len(RUNNER_CHARACTERS)]
+    digest = hashlib.md5(uid.encode("utf-8")).digest()
+    return RUNNER_CHARACTERS[digest[0] % len(RUNNER_CHARACTERS)]
 
 
 def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
@@ -586,7 +591,7 @@ def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
             f'<span class="nm">{esc(r.get("nickname", ""))}</span></div>'
             f'<div class="road"><span class="fin"></span>'
             f'<i style="left:{pct:.1f}%">{runner_character(r.get("user_id", ""))}</i></div>'
-            f'<div class="km">{logic.fmt_km(km)}'
+            f'<div class="km">{logic.fmt_km(km)}<small>km</small>'
             f'<em>{"선두" if gap <= 0.05 else "+" + logic.fmt_km(gap)}</em></div>'
             f"</div>"
         )
