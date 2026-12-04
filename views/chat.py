@@ -35,7 +35,7 @@ def _room(room: str, user: dict):
     st.caption("5초마다 자동 새로고침돼요 · 새 메시지는 아래에 쌓입니다")
 
     def draw():
-        st.markdown(_messages_html(room, user["id"]), unsafe_allow_html=True)
+        ui.md(_messages_html(room, user["id"]))
 
     # 메시지 영역만 fragment로 자동 갱신(입력 중인 글자가 지워지지 않도록 입력창은 밖에 둔다)
     if hasattr(st, "fragment"):
@@ -75,9 +75,8 @@ def _room(room: str, user: dict):
 
 
 def render(user: dict):
-    st.markdown(ui.hero("CLUB CHAT", "동호회 톡방", "전체톡에서 수다, 번개모집톡에서 러닝 약속 잡기",
-                        right=f'<span class="sj-chip volt">🟢 {db.active_user_count()}명 접속 중</span>'),
-                unsafe_allow_html=True)
+    ui.md(ui.hero("CLUB CHAT", "동호회 톡방", "전체톡에서 수다, 번개모집톡에서 러닝 약속 잡기",
+                        right=f'<span class="sj-chip volt">🟢 {db.active_user_count()}명 접속 중</span>'))
     t1, t2 = st.tabs(["💬 전체톡", "⚡ 번개모집톡"])
     with t1:
         _room(CHAT_ROOMS[0], user)

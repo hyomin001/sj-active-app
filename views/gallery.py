@@ -44,8 +44,7 @@ def _photo_card(p: dict, user: dict):
         if data:
             st.image(data, use_container_width=True)
         if p.get("caption"):
-            st.markdown(f'<div style="font-weight:800;font-size:13.5px">{ui.esc(p["caption"])}</div>',
-                        unsafe_allow_html=True)
+            ui.md(f'<div style="font-weight:800;font-size:13.5px">{ui.esc(p["caption"])}</div>')
         st.caption(f'{p.get("meet_tag") or "자유"} · {p["date"][5:]} · {p["nickname"]} '
                    f'({p.get("department","")})')
         c1, c2 = st.columns(2)
@@ -62,8 +61,7 @@ def _photo_card(p: dict, user: dict):
 
         if st.session_state.get(f"show_cmt_{pid}"):
             for c in comments:
-                st.markdown(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>',
-                            unsafe_allow_html=True)
+                ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
             with st.form(f"cmt_{pid}", clear_on_submit=True):
                 txt = st.text_input("댓글", placeholder="따뜻한 한마디", label_visibility="collapsed")
                 if st.form_submit_button("댓글 등록", use_container_width=True) and txt.strip():
@@ -87,9 +85,8 @@ def _photo_card(p: dict, user: dict):
 def render(user: dict):
     tags = ["전체"] + db.photo_tags()
 
-    st.markdown(ui.hero("PHOTO WALL", "활동 사진 갤러리", "정모·번개 사진을 올리고 함께한 순간을 남겨요",
-                        right=f'<span class="sj-chip volt">📸 {db.get_db().photos.count_documents({})}장</span>'),
-                unsafe_allow_html=True)
+    ui.md(ui.hero("PHOTO WALL", "활동 사진 갤러리", "정모·번개 사진을 올리고 함께한 순간을 남겨요",
+                        right=f'<span class="sj-chip volt">📸 {db.get_db().photos.count_documents({})}장</span>'))
 
     with st.expander("📸 사진 올리기", expanded=False):
         _upload_form(user)
@@ -111,7 +108,7 @@ def render(user: dict):
                             "" if month == "전체" else month,
                             "" if date_pick == "전체" else date_pick, limit=60)
     if not photos:
-        st.markdown(ui.empty("🖼️", "조건에 맞는 사진이 없어요. 첫 사진을 올려보세요!"), unsafe_allow_html=True)
+        ui.md(ui.empty("🖼️", "조건에 맞는 사진이 없어요. 첫 사진을 올려보세요!"))
         return
 
     cols = st.columns(2)

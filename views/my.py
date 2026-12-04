@@ -8,7 +8,7 @@ from utils.flash import flash
 
 
 def _settings(user: dict):
-    st.markdown(ui.section("⚙️ 계정 설정", ""), unsafe_allow_html=True)
+    ui.md(ui.section("⚙️ 계정 설정", ""))
     with st.expander("✏️ 닉네임 · 소속 변경"):
         with st.form("profile_form"):
             nick = st.text_input("닉네임", value=user["nickname"], max_chars=16)
@@ -83,7 +83,7 @@ def render(user: dict):
     owned = [b for b in badges if b["owned"]]
     grade = prog["grade"]
 
-    st.markdown(f"""
+    ui.md(f"""
 <div class="sj-card" style="background:linear-gradient(135deg,rgba(182,255,59,.14),rgba(56,225,255,.05) 60%,rgba(19,26,30,.95));border-color:rgba(182,255,59,.22)">
   <div class="sj-row">
     <div style="display:flex;gap:12px;align-items:center">
@@ -100,14 +100,14 @@ def render(user: dict):
     </div>
   </div>
   <div style="margin-top:14px">{ui.level_bar(prog)}</div>
-</div>""", unsafe_allow_html=True)
+</div>""")
 
-    st.markdown(ui.stats([
+    ui.md(ui.stats([
         ("누적 거리", f'{logic.fmt_km(stats["total_km"])}<span style="font-size:12px"> km</span>', f'{stats["run_count"]}회'),
         ("최고 페이스", logic.fmt_pace(stats["best_pace_sec"]), f'최장 {logic.fmt_km(stats["longest_km"])}km'),
         ("연속 기록", f'{stats["current_streak"]}<span style="font-size:12px"> 일</span>', f'최장 {stats["max_streak"]}일'),
         ("뱃지", f'{len(owned)}<span style="font-size:12px"> / {len(badges)}</span>', "수집 현황"),
-    ], 4), unsafe_allow_html=True)
+    ], 4))
     st.write("")
 
     c1, c2 = st.columns(2)
@@ -127,28 +127,26 @@ def render(user: dict):
     # ---- 성장 그래프 ----
     series = db.growth_series(uid, 30)
     total30 = sum(d["exp"] for d in series)
-    st.markdown(ui.section("📈 최근 30일 성장", f'+{total30:,} EXP'), unsafe_allow_html=True)
+    ui.md(ui.section("📈 최근 30일 성장", f'+{total30:,} EXP'))
     st.bar_chart({"EXP": [d["exp"] for d in series]}, height=150, color="#B6FF3B")
     st.caption(f'미션 {stats["mission_done"]}회 · 출석 {stats["attendance_count"]}회 · '
                f'라이벌 {stats["rival_wins"]}승 · 칭찬 {stats["praise_received"]}통 받음')
 
     # ---- 뱃지 요약 ----
-    st.markdown(ui.section("🎖️ 뱃지 컬렉션", f'{len(owned)} / {len(BADGES)} 획득',
-                           right=f'<span class="sj-chip gold">{len(owned)/len(BADGES)*100:.0f}%</span>'),
-                unsafe_allow_html=True)
+    ui.md(ui.section("🎖️ 뱃지 컬렉션", f'{len(owned)} / {len(BADGES)} 획득',
+                           right=f'<span class="sj-chip gold">{len(owned)/len(BADGES)*100:.0f}%</span>'))
     recent = sorted(owned, key=lambda b: b.get("earned_at") or logic.now_kst().replace(tzinfo=None),
                     reverse=True)[:8]
     if recent:
-        st.markdown(ui.badge_grid(recent), unsafe_allow_html=True)
+        ui.md(ui.badge_grid(recent))
     else:
-        st.markdown(ui.empty("🔒", "아직 뱃지가 없어요. 첫 러닝 기록으로 '첫 발걸음'을 받아보세요!"),
-                    unsafe_allow_html=True)
+        ui.md(ui.empty("🔒", "아직 뱃지가 없어요. 첫 러닝 기록으로 '첫 발걸음'을 받아보세요!"))
     if st.button("🎖️ 뱃지 도감 전체 보기", key="my_badge_all", use_container_width=True):
         st.session_state["page"] = "club"
         st.rerun()
 
     # ---- 프로필 카드 ----
-    st.markdown(ui.section("🃏 프로필 카드", "내 레벨·전적을 1080x1920 카드로"), unsafe_allow_html=True)
+    ui.md(ui.section("🃏 프로필 카드", "내 레벨·전적을 1080x1920 카드로"))
     with st.expander("카드 미리보기 · 저장"):
         if st.button("🃏 프로필 카드 생성", key="make_level_card", type="primary",
                      use_container_width=True):
@@ -165,8 +163,7 @@ def render(user: dict):
     with st.expander("📘 EXP · 포인트 적립 규칙"):
         st.caption("레벨이 오를수록 다음 레벨에 필요한 EXP가 조금씩 늘어나요. Lv.100이 만렙!")
         for name, desc, exp, pt in EXP_RULES:
-            st.markdown(f'**{name}** · {exp} EXP / {pt} P  \n<span style="color:#8A99A0;font-size:12px">{desc}</span>',
-                        unsafe_allow_html=True)
+            ui.md(f'**{name}** · {exp} EXP / {pt} P  \n<span style="color:#8A99A0;font-size:12px">{desc}</span>')
         st.markdown(f'현재 레벨 필요 EXP: **{prog["exp_in_level"]} / {prog["exp_needed"]}**'
                     if not prog["is_max"] else "**MAX LEVEL**")
 

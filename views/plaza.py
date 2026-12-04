@@ -7,7 +7,7 @@ from utils.flash import flash
 
 
 def _bamboo(user: dict):
-    st.markdown(ui.section("🎋 대나무숲", "작성자는 아무에게도 보이지 않아요(익명)"), unsafe_allow_html=True)
+    ui.md(ui.section("🎋 대나무숲", "작성자는 아무에게도 보이지 않아요(익명)"))
     with st.form("bamboo_form", clear_on_submit=True):
         text = st.text_area("하고 싶은 말", placeholder="익명으로 편하게 남겨보세요. 서로 존중하는 말로!",
                             height=90, max_chars=600)
@@ -21,22 +21,22 @@ def _bamboo(user: dict):
 
     posts = db.list_bamboo(limit=40)
     if not posts:
-        st.markdown(ui.empty("🎋", "아직 글이 없어요. 첫 번째 이야기를 남겨보세요!"), unsafe_allow_html=True)
+        ui.md(ui.empty("🎋", "아직 글이 없어요. 첫 번째 이야기를 남겨보세요!"))
         return
     for p in posts:
         pid = str(p["_id"])
         likes = p.get("likes", [])
         comments = p.get("comments", [])
         liked = user["id"] in likes
-        st.markdown(f"""
+        ui.md(f"""
 <div class="sj-post">
   <div class="sj-row">
     <span class="an">🎋 {ui.esc(p.get('alias','익명'))}</span>
     <span class="sj-muted" style="font-size:10.5px">{p['created_at'].strftime('%m/%d %H:%M')}</span>
   </div>
-  <div class="body">{ui.esc(p['text'])}</div>
+  <div class="body">{ui.esc_br(p['text'])}</div>
   <div class="foot">❤️ {len(likes)} · 💬 {len(comments)}</div>
-</div>""", unsafe_allow_html=True)
+</div>""")
         c1, c2 = st.columns([1, 1])
         with c1:
             if st.button(f'{"❤️ 좋아요" if not liked else "💔 취소"} {len(likes)}', key=f"blike_{pid}",
@@ -49,8 +49,7 @@ def _bamboo(user: dict):
                 st.rerun()
         if st.session_state.get(f"bshow_{pid}"):
             for c in comments:
-                st.markdown(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>',
-                            unsafe_allow_html=True)
+                ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
             with st.form(f"bcmt_form_{pid}", clear_on_submit=True):
                 txt = st.text_input("익명 댓글", placeholder="익명으로 댓글 남기기",
                                     label_visibility="collapsed")
@@ -70,9 +69,8 @@ def _bamboo(user: dict):
 
 def _praise(user: dict):
     unread = db.praise_unread_count(user["id"])
-    st.markdown(ui.section("💌 비밀 칭찬 쪽지", "받는 사람에게는 보낸 사람이 절대 보이지 않아요",
-                           right=f'<span class="sj-chip coral">받은 쪽지 {unread}</span>'),
-                unsafe_allow_html=True)
+    ui.md(ui.section("💌 비밀 칭찬 쪽지", "받는 사람에게는 보낸 사람이 절대 보이지 않아요",
+                           right=f'<span class="sj-chip coral">받은 쪽지 {unread}</span>'))
 
     members = [u for u in db.list_users() if str(u["_id"]) != user["id"]]
     if members:
@@ -93,31 +91,29 @@ def _praise(user: dict):
         st.info("아직 다른 멤버가 없어요. 동료를 초대해보세요!")
 
     inbox = db.praise_inbox(user["id"], limit=50)
-    st.markdown(ui.section("📬 내가 받은 칭찬", f"총 {len(inbox)}통"), unsafe_allow_html=True)
+    ui.md(ui.section("📬 내가 받은 칭찬", f"총 {len(inbox)}통"))
     if not inbox:
-        st.markdown(ui.empty("💌", "아직 받은 칭찬이 없어요. 먼저 동료를 칭찬해보면 어떨까요?"),
-                    unsafe_allow_html=True)
+        ui.md(ui.empty("💌", "아직 받은 칭찬이 없어요. 먼저 동료를 칭찬해보면 어떨까요?"))
     else:
         if st.button("모두 읽음 처리", key="praise_read", use_container_width=True):
             db.mark_praise_read(user["id"])
             st.rerun()
         for p in inbox:
             new = p.get("read_at") is None
-            st.markdown(f"""
+            ui.md(f"""
 <div class="sj-post" style="border-color:{'rgba(255,107,107,.35)' if new else 'rgba(255,255,255,.08)'}">
   <div class="sj-row">
     <span class="an">💌 익명의 칭찬</span>
     <span class="sj-muted" style="font-size:10.5px">{p['created_at'].strftime('%m/%d')} {'· NEW' if new else ''}</span>
   </div>
-  <div class="body">{ui.esc(p['text'])}</div>
-</div>""", unsafe_allow_html=True)
+  <div class="body">{ui.esc_br(p['text'])}</div>
+</div>""")
     st.caption(f"내가 보낸 칭찬 {db.praise_sent_count(user['id'])}통 · 받은 칭찬은 뱃지 '인싸 러너'에 반영돼요.")
 
 
 def render(user: dict):
-    st.markdown(ui.hero("PLAZA", "광장", "익명 대나무숲과 비밀 칭찬으로 서로를 응원해요",
-                        right=f'<span class="sj-chip cyan">🎋 익명 보장</span>'),
-                unsafe_allow_html=True)
+    ui.md(ui.hero("PLAZA", "광장", "익명 대나무숲과 비밀 칭찬으로 서로를 응원해요",
+                        right=f'<span class="sj-chip cyan">🎋 익명 보장</span>'))
     t1, t2 = st.tabs(["🎋 대나무숲", "💌 비밀 칭찬"])
     with t1:
         _bamboo(user)

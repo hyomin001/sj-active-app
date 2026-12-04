@@ -26,7 +26,7 @@ def _boot():
 
 
 def _auth_screen():
-    st.markdown("""
+    ui.md("""
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
     <span class="sj-dot"></span>
@@ -39,7 +39,7 @@ def _auth_screen():
     <span class="sj-chip gold">🎰 미션</span>
     <span class="sj-chip coral">🎖️ Lv.1~100</span>
   </div>
-</div>""", unsafe_allow_html=True)
+</div>""")
 
     tab_login, tab_signup, tab_forgot = st.tabs(["로그인", "회원가입", "비밀번호 찾기"])
 
@@ -117,10 +117,10 @@ def _auth_screen():
                     else:
                         st.error(msg)
 
-    st.markdown("""
+    ui.md("""
 <div style="text-align:center;margin-top:22px" class="sj-muted">
   <span style="font-size:11px">동호회 전용 앱이에요 · 데이터는 MongoDB(sj_active)에만 저장됩니다</span>
-</div>""", unsafe_allow_html=True)
+</div>""")
 
 
 NAV = [
@@ -209,7 +209,7 @@ def main():
 
     prog = db.get_progress(user["id"])
     unread = db.praise_unread_count(user["id"])
-    st.markdown(ui.appbar(user, prog, unread), unsafe_allow_html=True)
+    ui.md(ui.appbar(user, prog, unread))
     _nav(user)
     show_flashes()
 
@@ -220,10 +220,10 @@ def main():
         with st.expander("오류 상세"):
             st.code(f"{type(exc).__name__}: {exc}")
 
-    st.markdown("""
+    ui.md("""
 <div style="text-align:center;margin-top:26px;color:#5E6C72;font-size:10.5px">
   SJ ACTIVE · 삼지전자 러닝 & 운동 동호회 · made for runners 🏃
-</div>""", unsafe_allow_html=True)
+</div>""")
 
 
 main()

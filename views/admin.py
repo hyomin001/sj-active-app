@@ -9,7 +9,7 @@ from utils.flash import flash
 
 def _members():
     users = db.list_users()
-    st.markdown(ui.section("👥 회원 관리", f"{len(users)}명"), unsafe_allow_html=True)
+    ui.md(ui.section("👥 회원 관리", f"{len(users)}명"))
     for u in users:
         prog = logic.level_info(u.get("exp", 0))
         label = (f'{u["nickname"]} · {u.get("department","")} · Lv.{prog["level"]} '
@@ -38,7 +38,7 @@ def _members():
 
 
 def _notices(user: dict):
-    st.markdown(ui.section("📢 공지 관리", ""), unsafe_allow_html=True)
+    ui.md(ui.section("📢 공지 관리", ""))
     with st.form("notice_form", clear_on_submit=True):
         title = st.text_input("제목")
         body = st.text_area("내용", height=90)
@@ -62,7 +62,7 @@ def _notices(user: dict):
 def _reports(user: dict):
     reports = db.list_reports()
     open_cnt = len([r for r in reports if r.get("status") != "처리완료"])
-    st.markdown(ui.section("🚨 신고 · 게시글 관리", f"미처리 {open_cnt}건"), unsafe_allow_html=True)
+    ui.md(ui.section("🚨 신고 · 게시글 관리", f"미처리 {open_cnt}건"))
     if not reports:
         st.caption("접수된 신고가 없어요.")
         return
@@ -77,13 +77,13 @@ def _reports(user: dict):
             b = db.get_db().bamboo.find_one({"_id": db._oid(r["target_id"])}, {"text": 1})
             if b:
                 preview = "대나무숲 · " + b.get("text", "")[:80]
-        st.markdown(f"""
+        ui.md(f"""
 <div class="sj-post">
   <div class="sj-row"><span class="sj-chip coral">{tag} 신고</span>
   <span class="sj-muted" style="font-size:10.5px">{r['created_at'].strftime('%m/%d %H:%M')} · {ui.esc(r.get('status',''))}</span></div>
   <div style="font-size:13px;margin-top:6px">사유: {ui.esc(r.get('reason') or '(없음)')}</div>
   <div class="sj-muted" style="font-size:11.5px;margin-top:4px">{ui.esc(preview)}</div>
-</div>""", unsafe_allow_html=True)
+</div>""")
         c1, c2 = st.columns(2)
         with c1:
             if st.button("🗑 게시글 삭제", key=f"rdel_{r['_id']}", use_container_width=True):
@@ -103,13 +103,12 @@ def _reports(user: dict):
 
 def _events_admin(user: dict):
     events = db.list_events(limit=60)
-    st.markdown(ui.section("📅 일정 관리", f"{len(events)}건"), unsafe_allow_html=True)
+    ui.md(ui.section("📅 일정 관리", f"{len(events)}건"))
     for ev in events:
         c1, c2 = st.columns([4, 1])
         with c1:
-            st.markdown(f'{ev["date"][5:]} · {ev["type"]} · **{ui.esc(ev["title"])}** '
-                        f'<span class="sj-muted">({ui.esc(ev.get("place") or "장소 미정")})</span>',
-                        unsafe_allow_html=True)
+            ui.md(f'{ev["date"][5:]} · {ev["type"]} · **{ui.esc(ev["title"])}** '
+                        f'<span class="sj-muted">({ui.esc(ev.get("place") or "장소 미정")})</span>')
         with c2:
             if st.button("삭제", key=f"adelev_{ev['_id']}", use_container_width=True):
                 ok, msg = db.delete_event(str(ev["_id"]), user)
@@ -121,8 +120,8 @@ def render(user: dict):
     if not user.get("is_admin"):
         st.error("관리자만 접근할 수 있는 페이지예요.")
         return
-    st.markdown(ui.hero("ADMIN", "관리자 페이지", "회원 · 공지 · 신고 · 일정을 관리합니다",
-                        right='<span class="sj-chip coral">운영진 전용</span>'), unsafe_allow_html=True)
+    ui.md(ui.hero("ADMIN", "관리자 페이지", "회원 · 공지 · 신고 · 일정을 관리합니다",
+                        right='<span class="sj-chip coral">운영진 전용</span>'))
 
     db_stats = {
         "members": db.get_db().users.count_documents({}),
@@ -132,18 +131,18 @@ def render(user: dict):
         "reports": db.get_db().reports.count_documents({"status": {"$ne": "처리완료"}}),
     }
     summary = db.club_summary()
-    st.markdown(ui.stats([
+    ui.md(ui.stats([
         ("회원", f'{db_stats["members"]}', f'접속 {summary["active"]}'),
         ("이번 달", f'{logic.fmt_km(summary["total_month_km"])}km', f'{summary["run_count_month"]}회'),
         ("사진", f'{db_stats["photos"]}', f'톡 {db_stats["messages"]}'),
         ("미처리 신고", f'{db_stats["reports"]}', "확인 필요"),
-    ], 4), unsafe_allow_html=True)
+    ], 4))
     st.write("")
 
-    st.markdown(f'<div class="sj-card"><div class="sj-row"><span class="sj-chip cyan">🔑 초대코드</span>'
+    ui.md(f'<div class="sj-card"><div class="sj-row"><span class="sj-chip cyan">🔑 초대코드</span>'
                 f'<span style="font-weight:900;letter-spacing:.12em">{ui.esc(db.invite_code())}</span></div>'
                 f'<div class="sj-muted" style="margin-top:6px">신규 회원은 이 코드(대소문자 무관)를 입력해야 가입할 수 있어요. '
-                f'변경은 Streamlit Secrets의 CLUB_INVITE_CODE에서.</div></div>', unsafe_allow_html=True)
+                f'변경은 Streamlit Secrets의 CLUB_INVITE_CODE에서.</div></div>')
 
     with st.expander("🏁 챌린지 목표 설정"):
         ch = db.get_challenge()

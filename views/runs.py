@@ -52,7 +52,7 @@ def _heatmap(days: dict) -> str:
 def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: bool = False,
                 level: bool = False) -> None:
     if not rows:
-        st.markdown(ui.empty("🏁", "아직 순위가 없어요. 첫 기록을 남겨보세요!"), unsafe_allow_html=True)
+        ui.md(ui.empty("🏁", "아직 순위가 없어요. 첫 기록을 남겨보세요!"))
         return
     mine = next((r for r in rows if r["user_id"] == uid), None)
     levels = {r["user_id"]: r["level"] for r in db.ranking_levels(1000)}
@@ -70,7 +70,7 @@ def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: 
         html_rows.append(ui.leader_row(r["rank"], r["nickname"], r.get("department", ""), value,
                                        sub, r["user_id"] == uid,
                                        level=levels.get(r["user_id"], 0)))
-    st.markdown(f'<div class="sj-list">{"".join(html_rows)}</div>', unsafe_allow_html=True)
+    ui.md(f'<div class="sj-list">{"".join(html_rows)}</div>')
     if mine and mine["rank"] > 20:
         st.caption(f'내 순위: {mine["rank"]}위')
 
@@ -86,7 +86,7 @@ def _record_form(user: dict):
         with c2:
             run_time = st.time_input("출발 시각", value=dt.time(19, 0), step=300,
                                      help="새벽/야간 러너 뱃지 판정에 쓰여요")
-        st.markdown('<div class="sj-muted" style="font-size:12px;margin-bottom:2px">걸린 시간</div>', unsafe_allow_html=True)
+        ui.md('<div class="sj-muted" style="font-size:12px;margin-bottom:2px">걸린 시간</div>')
         h1, h2, h3 = st.columns(3)
         hours = h1.number_input("시", min_value=0, max_value=23, value=0, step=1)
         minutes = h2.number_input("분", min_value=0, max_value=59, value=30, step=1)
@@ -124,7 +124,7 @@ def _record_form(user: dict):
 def _card_maker(user: dict):
     runs = db.my_runs(user["id"], limit=40)
     if not runs:
-        st.markdown(ui.empty("🖼️", "카드로 만들 기록이 아직 없어요."), unsafe_allow_html=True)
+        ui.md(ui.empty("🖼️", "카드로 만들 기록이 아직 없어요."))
         return
     options = {f'{r["date"]} · {logic.fmt_km(r["distance_km"])}km · {logic.fmt_pace(r.get("pace_sec"))}/km': r
                for r in runs}
@@ -153,18 +153,17 @@ def render(user: dict):
                    for r in db.my_runs(uid, limit=300) if logic.in_month(r["date"]))
     streak = db.compute_user_stats(db.get_user_by_id(uid) or user)["current_streak"]
 
-    st.markdown(ui.hero("RUN LOG", "러닝 기록", "기록하면 EXP·포인트가 쌓이고 랭킹이 바뀝니다",
-                        right=f'<span class="sj-chip volt">이번 달 {logic.fmt_km(month_km)}km</span>'),
-                unsafe_allow_html=True)
-    st.markdown(ui.stats([
+    ui.md(ui.hero("RUN LOG", "러닝 기록", "기록하면 EXP·포인트가 쌓이고 랭킹이 바뀝니다",
+                        right=f'<span class="sj-chip volt">이번 달 {logic.fmt_km(month_km)}km</span>'))
+    ui.md(ui.stats([
         ("누적 거리", f'{logic.fmt_km(totals["total_km"])}<span style="font-size:12px"> km</span>', f'{totals["run_count"]}회'),
         ("최고 페이스", logic.fmt_pace(totals["best_pace_sec"]), "3km 이상"),
         ("연속 기록", f'{streak}<span style="font-size:12px"> 일</span>', f'최장 {logic.fmt_km(totals["longest_km"])}km'),
-    ], cols=3), unsafe_allow_html=True)
+    ], cols=3))
 
     tab_log, tab_rank, tab_mine, tab_heat = st.tabs(["➕ 기록", "🏆 랭킹", "🃏 내 기록 · 카드", "🔥 히트맵"])
     with tab_log:
-        st.markdown(ui.section("오늘의 러닝", "거리·시간을 넣으면 페이스는 자동 계산"), unsafe_allow_html=True)
+        ui.md(ui.section("오늘의 러닝", "거리·시간을 넣으면 페이스는 자동 계산"))
         _record_form(user)
 
     with tab_rank:
@@ -185,19 +184,19 @@ def render(user: dict):
             _rank_block(db.ranking_levels(), "level", uid, level=True)
 
     with tab_mine:
-        st.markdown(ui.section("인스타 스토리 카드", "1080x1920 PNG로 바로 저장"), unsafe_allow_html=True)
+        ui.md(ui.section("인스타 스토리 카드", "1080x1920 PNG로 바로 저장"))
         _card_maker(user)
         st.write("")
         runs = db.my_runs(uid, limit=60)
         if not runs:
-            st.markdown(ui.empty("👟", "아직 기록이 없어요. 첫 1km를 남겨보세요!"), unsafe_allow_html=True)
+            ui.md(ui.empty("👟", "아직 기록이 없어요. 첫 1km를 남겨보세요!"))
         else:
             for month in sorted({r["date"][:7] for r in runs}, reverse=True)[:6]:
                 month_runs = [r for r in runs if r["date"][:7] == month]
                 m_km = sum(logic.to_float(r["distance_km"], 0) or 0 for r in month_runs)
                 with st.expander(f'{logic.month_label(month)} · {len(month_runs)}회 · {logic.fmt_km(m_km)}km'):
                     for r in month_runs:
-                        st.markdown(f"""
+                        ui.md(f"""
 <div class="sj-li" style="margin-bottom:6px">
   <div style="text-align:center;min-width:44px">
     <div style="font-weight:900;font-size:15px">{logic.fmt_km(r['distance_km'])}</div>
@@ -207,12 +206,12 @@ def render(user: dict):
     <div class="t">{ui.esc(r['date'][5:])} · {logic.fmt_duration(r['duration_sec'])} · {logic.fmt_pace(r.get('pace_sec'))}/km</div>
     <div class="m">{ui.esc(r.get('course') or '자유 코스')}{(' · ' + ui.esc(r['memo'])) if r.get('memo') else ''}</div>
   </div>
-</div>""", unsafe_allow_html=True)
+</div>""")
                         if st.button("🗑 삭제", key=f"delrun_{r['_id']}"):
                             ok, msg = db.delete_run(uid, str(r["_id"]))
                             flash(msg, "success" if ok else "error")
                             st.rerun()
 
     with tab_heat:
-        st.markdown(_heatmap(db.heatmap_days(uid, 14)), unsafe_allow_html=True)
+        ui.md(_heatmap(db.heatmap_days(uid, 14)))
         st.caption("오늘 기록을 남기면 칸이 밝아져요. 연속 기록은 뱃지로도 이어집니다.")

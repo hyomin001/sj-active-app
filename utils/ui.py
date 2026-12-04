@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """SJ Active 공용 UI: 테마 CSS와 재사용 HTML 조각.
 
-화면 코드(app.py, views/*.py)는 st.markdown(ui.xxx(...), unsafe_allow_html=True)로 쓴다.
+화면 코드(app.py, views/*.py)는 ui.md(ui.xxx(...))로 쓴다(들여쓰기 때문에 HTML이 코드블록으로 깨지지 않게).
 사용자 입력이 들어가는 곳은 반드시 html.escape를 거친다.
 """
 from __future__ import annotations
@@ -261,12 +261,42 @@ html, body, .stApp, section.main, [data-testid="stMain"]{ overflow-x:hidden !imp
 """
 
 
+def clean_html(markup) -> str:
+    """HTML 조각을 마크다운 파서가 코드블록으로 오해하지 않는 형태로 정리한다.
+
+    st.markdown(..., unsafe_allow_html=True)에 들어간 여러 줄 HTML은 CommonMark 규칙으로
+    다시 파싱된다. f-string 보간값이 비어 "    " 같은 공백만 남은 줄(빈 줄)이 생기면
+    HTML 블록이 거기서 끊기고, 이어지는 4칸 이상 들여쓰기 줄이 들여쓰기 코드블록이 되어
+    `<div class="sj-bubble">TEST</div>` 같은 태그가 그대로 노출된다.
+
+    그래서 ①모든 줄의 앞뒤 공백을 지우고 ②빈 줄을 없애 HTML 블록이 끊기지 않게 한다.
+    """
+    if markup is None:
+        return ""
+    lines = [line.strip() for line in str(markup).splitlines()]
+    return "\n".join(line for line in lines if line)
+
+
+def md(markup) -> None:
+    """HTML 조각을 안전하게 렌더링한다. unsafe_allow_html 마크다운은 반드시 이 함수를 쓴다."""
+    st.markdown(clean_html(markup), unsafe_allow_html=True)
+
+
 def apply_theme():
-    st.markdown(BASE_CSS, unsafe_allow_html=True)
+    md(BASE_CSS)
 
 
 def esc(text) -> str:
     return html.escape(str(text or ""))
+
+
+def esc_br(text) -> str:
+    """사용자가 입력한 여러 줄 텍스트: HTML 이스케이프 후 줄바꿈을 <br>로 바꾼다.
+
+    실제 개행 문자를 남기면 clean_html이 줄 앞 공백을 지워 사용자가 쓴 들여쓰기가 사라지므로,
+    여러 줄 텍스트는 <br>로 미리 바꿔 한 줄로 만든다.
+    """
+    return esc(text).replace("\r\n", "\n").replace("\n", "<br>")
 
 
 def appbar(user: dict, level: dict, unread: int = 0) -> str:
@@ -410,7 +440,7 @@ def chat_bubble(msg: dict, is_me: bool, level_label: str = "") -> str:
         t = ""
     kind = msg.get("kind", "text")
     icon = {"run": "🏃 ", "event": "📅 ", "rival": "⚔️ "}.get(kind, "")
-    text = esc(msg.get("text", "")).replace("\n", "<br>")
+    text = esc_br(msg.get("text", ""))
     if kind != "text":
         return f'<div class="sj-sys">{icon}{text}</div>'
     who = "" if is_me else f'<div class="who">{esc(msg.get("nickname",""))} {level_label}</div>'

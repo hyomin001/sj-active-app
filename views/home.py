@@ -42,13 +42,13 @@ def _dept_bars(depts: list[dict]) -> str:
 def _mission_block(user: dict):
     rec = db.get_daily_mission(user["id"])
     if not rec:
-        st.markdown("""
+        ui.md("""
 <div class="sj-gacha">
   <div style="font-size:34px">🎰</div>
   <div style="font-weight:900;font-size:16px;margin-top:4px">오늘의 랜덤 미션</div>
   <div class="sj-muted" style="margin-bottom:10px">하루 한 번, 미션을 뽑고 +60 EXP / +30P 받아가세요</div>
 </div>
-""", unsafe_allow_html=True)
+""")
         if st.button("🎰 오늘의 미션 뽑기", type="primary", key="gacha_draw", use_container_width=True):
             ok, msg, _ = db.draw_mission(user["id"])
             flash(msg, "success" if ok else "info")
@@ -66,7 +66,7 @@ def _mission_block(user: dict):
     done = bool(rec.get("done_at"))
     status_html = (f'<span class="sj-chip volt">달성 ✅</span>' if status and not done else
                    (f'<span class="sj-chip coral">조건 미충족</span>' if not status else ""))
-    st.markdown(ui.mission_card(mission, rec, status_html), unsafe_allow_html=True)
+    ui.md(ui.mission_card(mission, rec, status_html))
     st.caption(("완료! 내일 새로운 미션이 열려요." if done else f"진행 상황 · {detail}"))
     if not done:
         label = "✅ 미션 완료 인증" if (status or kind == "manual") else "아직 조건을 못 채웠어요"
@@ -87,7 +87,7 @@ def _rival_block(user: dict):
     active = [r for r in rivals if r["doc"].get("status") in ("진행중", "수락대기")]
     if active:
         r = next((x for x in active if x["doc"].get("status") == "진행중"), active[0])
-        st.markdown(ui.duel_card(r, user["nickname"]), unsafe_allow_html=True)
+        ui.md(ui.duel_card(r, user["nickname"]))
         if r["doc"].get("status") == "수락대기":
             st.caption("상대의 수락을 기다리는 중이에요 · 클럽 탭에서 즉시 매칭으로 바꿀 수 있어요")
         if st.button("⚔️ 라이벌 상세 보기", key="home_rival_detail", use_container_width=True):
@@ -96,13 +96,13 @@ def _rival_block(user: dict):
     else:
         if pending:
             st.info(f"받은 라이벌 신청 {len(pending)}건이 있어요. 클럽 탭에서 수락해보세요!")
-        st.markdown("""
+        ui.md("""
 <div class="sj-card">
   <div class="sj-row"><span class="sj-chip coral">⚔️ 1:1 라이벌</span><span class="sj-chip">이번 주 승부</span></div>
   <div style="font-weight:900;font-size:16px;margin-top:10px">이번 주 라이벌을 지목해보세요</div>
   <div class="sj-muted">같은 주(월~일) 누적 거리와 최고 페이스로 실시간 승부!</div>
 </div>
-""", unsafe_allow_html=True)
+""")
         if st.button("⚔️ 라이벌 지목하기", key="home_rival_pick", use_container_width=True):
             st.session_state["page"] = "club"
             st.session_state["club_section"] = "rival"
@@ -124,13 +124,13 @@ def render(user: dict):
         if logic.in_month(r["date"]):
             month_km += logic.to_float(r.get("distance_km"), 0) or 0
 
-    st.markdown(ui.hero(
+    ui.md(ui.hero(
         logic.now_kst().strftime("%m.%d %a").upper().replace("MON", "월").replace("TUE", "화")
         .replace("WED", "수").replace("THU", "목").replace("FRI", "금").replace("SAT", "토").replace("SUN", "일"),
         f"{ui.esc(user['nickname'])}님, {_greeting()}",
-        f"{prog['grade']['icon']} Lv.{prog['level']} {prog['grade']['name']} · {user['department']}",
+        f"{prog['grade']['icon']} Lv.{prog['level']} {prog['grade']['name']} · {ui.esc(user['department'])}",
         right=f'<span class="sj-chip volt">🔥 연속 {stats["current_streak"]}일</span>',
-    ), unsafe_allow_html=True)
+    ))
 
     # ---- 출석 + 오늘 상태 ----
     c1, c2 = st.columns([1, 1])
@@ -149,34 +149,32 @@ def render(user: dict):
             st.session_state["page"] = "runs"
             st.rerun()
 
-    st.markdown(ui.stats([
+    ui.md(ui.stats([
         ("이번 달", f'{logic.fmt_km(month_km)}<span style="font-size:12px"> km</span>', f'전체 {logic.fmt_km(totals["total_km"])}km'),
         ("최고 페이스", f'{logic.fmt_pace(totals["best_pace_sec"])}', "3km 이상 기준"),
         ("포인트", f'{prog["points"]:,} P', f'총 {prog["total_exp"]:,} EXP'),
-    ], cols=3), unsafe_allow_html=True)
+    ], cols=3))
     st.write("")
 
     # ---- 동호회 합산 챌린지 ----
     cp = summary["challenge_progress"]
     days_left = (logic.parse_date(summary["challenge"]["month"] + "-01") + dt.timedelta(days=32)).replace(day=1) - logic.now_kst().date()
-    st.markdown(ui.section(
+    ui.md(ui.section(
         "🏁 동호회 합산 챌린지",
         f'{logic.month_label(summary["challenge"]["month"])} · 목표 {logic.fmt_km(cp["target"])}km',
-        right=f'<span class="sj-chip {"volt" if cp["done"] else "gold"}">{cp["pct"]:.1f}%</span>'),
-        unsafe_allow_html=True)
-    st.markdown(ui.progress(cp["ratio"], f'현재 {logic.fmt_km(cp["total"])}km',
-                            f'{logic.fmt_km(cp["remaining"])}km 남음'), unsafe_allow_html=True)
+        right=f'<span class="sj-chip {"volt" if cp["done"] else "gold"}">{cp["pct"]:.1f}%</span>'))
+    ui.md(ui.progress(cp["ratio"], f'현재 {logic.fmt_km(cp["total"])}km',
+                            f'{logic.fmt_km(cp["remaining"])}km 남음'))
     st.caption(f"남은 {max(0, days_left.days)}일 · 하루 평균 {logic.fmt_km(cp['remaining'] / max(1, days_left.days))}km씩 달리면 달성! "
                f"· 이번 달 {summary['run_count_month']}회 기록 · 멤버 {summary['members']}명 (접속 {summary['active']}명)")
     st.write("")
 
     # ---- 팀 대항전 ----
-    st.markdown(ui.section("⚔️ 부서별 누적거리 대항전", "이번 달 부서 합산", right='<span class="sj-chip cyan">TOP 5</span>'),
-                unsafe_allow_html=True)
-    st.markdown(f'<div class="sj-card">{_dept_bars(summary["depts"][:6])}</div>', unsafe_allow_html=True)
+    ui.md(ui.section("⚔️ 부서별 누적거리 대항전", "이번 달 부서 합산", right='<span class="sj-chip cyan">TOP 5</span>'))
+    ui.md(f'<div class="sj-card">{_dept_bars(summary["depts"][:6])}</div>')
 
     # ---- 오늘의 미션 ----
-    st.markdown(ui.section("🎰 오늘의 랜덤 미션", "하루 1회 · 완료하면 +60 EXP / +30P"), unsafe_allow_html=True)
+    ui.md(ui.section("🎰 오늘의 랜덤 미션", "하루 1회 · 완료하면 +60 EXP / +30P"))
     _mission_block(user)
 
     # ---- 라이벌 ----
@@ -185,7 +183,7 @@ def render(user: dict):
     # ---- 주간 MVP ----
     mvp = summary.get("mvp")
     if mvp:
-        st.markdown(f"""
+        ui.md(f"""
 <div class="sj-card" style="border-color:rgba(255,201,58,.35);background:linear-gradient(135deg,rgba(255,201,58,.12),rgba(19,26,30,.95))">
   <div class="sj-row">
     <span class="sj-chip gold">👑 이번 주 MVP</span>
@@ -203,7 +201,7 @@ def render(user: dict):
     <div class="sj-muted" style="font-size:11px">MVP 점수 {mvp['score']}</div></div>
   </div>
 </div>
-""", unsafe_allow_html=True)
+""")
 
     # ---- 다가오는 일정 ----
     events = db.upcoming_events(limit=2)
@@ -211,8 +209,8 @@ def render(user: dict):
         ev = events[0]
         tally = db.event_tally(str(ev["_id"]))
         mine = db.get_my_vote(str(ev["_id"]), uid)
-        st.markdown(ui.section("📅 다가오는 모임", "", right='<span class="sj-chip volt">투표 열림</span>'), unsafe_allow_html=True)
-        st.markdown(ui.event_card(ev, mine, tally, summary["members"]), unsafe_allow_html=True)
+        ui.md(ui.section("📅 다가오는 모임", "", right='<span class="sj-chip volt">투표 열림</span>'))
+        ui.md(ui.event_card(ev, mine, tally, summary["members"]))
         if st.button("투표 · 참석자 보기", key="home_event_go", use_container_width=True):
             st.session_state["page"] = "events"
             st.rerun()
@@ -220,7 +218,7 @@ def render(user: dict):
     # ---- 공지 ----
     notices = db.list_notices(limit=3)
     if notices:
-        st.markdown(ui.section("📢 공지", ""), unsafe_allow_html=True)
+        ui.md(ui.section("📢 공지", ""))
         for n in notices:
             with st.expander(("📌 " if n.get("pinned") else "") + n["title"]):
                 st.markdown(ui.esc(n.get("body", "")))
@@ -228,8 +226,8 @@ def render(user: dict):
 
     # ---- 오늘의 추천 코스 ----
     course = COURSES[logic.now_kst().toordinal() % len(COURSES)]
-    st.markdown(ui.section("🗺️ 오늘의 추천 코스", "수원 · 오산"), unsafe_allow_html=True)
-    st.markdown(f"""
+    ui.md(ui.section("🗺️ 오늘의 추천 코스", "수원 · 오산"))
+    ui.md(f"""
 <div class="sj-card">
   <div class="sj-row">
     <div><div style="font-weight:900;font-size:16px">{ui.esc(course['name'])}</div>
@@ -239,16 +237,16 @@ def render(user: dict):
   <div style="font-size:12.5px;color:#C9D3CD;margin-top:8px">{ui.esc(course['desc'])}</div>
   <div style="margin-top:8px"><a href="{ui.esc(course_map_url(course['map']))}" target="_blank">📍 지도에서 보기</a></div>
 </div>
-""", unsafe_allow_html=True)
+""")
 
     # ---- 최근 활동 ----
     feed = db.recent_activity(limit=6)
     if feed:
-        st.markdown(ui.section("⚡ 최근 활동", ""), unsafe_allow_html=True)
+        ui.md(ui.section("⚡ 최근 활동", ""))
         rows = []
         for f in feed:
             icon = {"run": "🏃", "event": "📅"}.get(f["type"], "•")
             rows.append(f"""<div class="sj-li">{ui.avatar(f['nickname'])}
 <div style="flex:1;min-width:0"><div class="t">{ui.esc(f['nickname'])}</div>
 <div class="m">{icon} {ui.esc(f['text'])} · {f['date']}</div></div></div>""")
-        st.markdown(f'<div class="sj-list">{"".join(rows)}</div>', unsafe_allow_html=True)
+        ui.md(f'<div class="sj-list">{"".join(rows)}</div>')

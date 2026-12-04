@@ -171,6 +171,7 @@ python -m pytest tests -q
 - **뒤풀이 정산**: 클럽 → 정산기 → 참석자 선택 → 문구 복사 → 카톡 단톡방에 붙여넣기
 - **톡방**: 5초마다 자동 새로고침. 대화가 많아지면 최근 60개를 보여줍니다.
 - **사진 용량**: 업로드 시 자동 압축되지만, MongoDB 문서 16MB 제한 안에서 안전하도록 4MB 초과 파일은 거부합니다.
+- **HTML 조각은 `ui.md()`로만 출력**: `st.markdown(html, unsafe_allow_html=True)`를 직접 부르면 여러 줄 HTML이 코드블록으로 깨져 태그가 그대로 보입니다(`pytest tests/test_render_html.py`가 막아줍니다).
 
 ---
 

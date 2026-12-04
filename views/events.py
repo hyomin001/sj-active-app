@@ -34,8 +34,7 @@ def _create_form(user: dict):
         with c4:
             place = st.text_input("장소", placeholder="예: 광교호수공원 카페거리")
         desc = st.text_area("설명", placeholder="코스, 준비물, 뒤풀이 계획 등", height=80)
-        st.markdown('<div class="sj-muted" style="font-size:12px">다중 투표 항목 (선택하지 않으면 기본 날짜·코스만 투표)</div>',
-                    unsafe_allow_html=True)
+        ui.md('<div class="sj-muted" style="font-size:12px">다중 투표 항목 (선택하지 않으면 기본 날짜·코스만 투표)</div>')
         date_choices = st.multiselect("날짜 후보", list(opts.keys()), default=[date_label])
         course_choices = st.multiselect("코스 후보", [c["name"] for c in COURSES],
                                         default=["수원천 러닝코스"])
@@ -85,12 +84,12 @@ def _event_block(ev: dict, user: dict):
     eid = str(ev["_id"])
     tally = db.event_tally(eid)
     mine = db.get_my_vote(eid, user["id"])
-    st.markdown(ui.event_card(ev, mine, tally, 0), unsafe_allow_html=True)
+    ui.md(ui.event_card(ev, mine, tally, 0))
     if ev.get("description"):
         st.caption(ev["description"])
     with st.expander("🗳️ 투표 · 참석자 명단", expanded=ev["date"] >= logic.today_kst()):
-        st.markdown(_tally_html(ev, tally), unsafe_allow_html=True)
-        st.markdown('<div class="sj-divider"></div>', unsafe_allow_html=True)
+        ui.md(_tally_html(ev, tally))
+        ui.md('<div class="sj-divider"></div>')
         with st.form(f"vote_{eid}"):
             date_opts = ev.get("date_options") or []
             course_opts = ev.get("course_options") or []
@@ -141,20 +140,19 @@ def render(user: dict):
     upcoming = [e for e in events if e["date"] >= today]
     past = [e for e in events if e["date"] < today]
 
-    st.markdown(ui.hero("MEET UP", "일정 & 투표", "정모·번개를 만들고, 날짜·코스·뒤풀이를 한 번에 투표",
-                        right=f'<span class="sj-chip volt">예정 {len(upcoming)}건</span>'),
-                unsafe_allow_html=True)
+    ui.md(ui.hero("MEET UP", "일정 & 투표", "정모·번개를 만들고, 날짜·코스·뒤풀이를 한 번에 투표",
+                        right=f'<span class="sj-chip volt">예정 {len(upcoming)}건</span>'))
 
     with st.expander("➕ 새 일정 만들기", expanded=not upcoming):
         _create_form(user)
 
     if not upcoming:
-        st.markdown(ui.empty("📅", "예정된 모임이 없어요. 번개 러닝을 제안해보세요!"), unsafe_allow_html=True)
+        ui.md(ui.empty("📅", "예정된 모임이 없어요. 번개 러닝을 제안해보세요!"))
     for ev in upcoming:
         _event_block(ev, user)
 
     if past:
-        st.markdown(ui.section("지난 모임", f"{len(past)}건"), unsafe_allow_html=True)
+        ui.md(ui.section("지난 모임", f"{len(past)}건"))
         for ev in past[:10]:
             with st.expander(f'{ev["date"][5:]} · {ev["type"]} · {ev["title"]}'):
                 _event_block(ev, user)
