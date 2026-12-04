@@ -473,7 +473,7 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
     add_exp(user["id"], exp, point, kind="run", dedupe=f"run:{rid}")
     if share_chat:
         send_message(room, user,
-                     f"🏃 {date_str[5:]} {logic.fmt_km(km)}km 완주! "
+                     f"{date_str[5:]} {logic.fmt_km(km)}km 완주! "
                      f"{logic.fmt_duration(duration)} · {logic.fmt_pace(pace)}/km",
                      kind="run", ref_id=rid, award=False)
     return True, f"{logic.fmt_km(km)}km 기록 완료! +{exp} EXP", rid
@@ -940,7 +940,7 @@ def create_event(user: dict, title, type_, date_str, time_str, place, descriptio
     eid = str(res.inserted_id)
     if share_chat:
         send_message("번개모집톡", user,
-                     f"📅 새 일정 — {doc['type']} · {date_str[5:]} {doc['time']} · {title}"
+                     f"새 일정 — {doc['type']} · {date_str[5:]} {doc['time']} · {title}"
                      + (f" ({doc['place']})" if doc["place"] else ""),
                      kind="event", ref_id=eid, award=False)
     return True, "일정을 등록했어요.", eid

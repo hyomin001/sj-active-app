@@ -67,7 +67,7 @@ def _tally_html(ev: dict, tally: dict) -> str:
         chips = []
         for o in opts:
             names = picks.get(o, [])
-            disp = o[5:] if key == "date_options" and len(o) == 10 else o
+            disp = f"{o[5:7]}/{o[8:10]}" if key == "date_options" and len(o) == 10 else o
             chips.append(f'<span class="sj-chip {cls if names else ""}">{ui.esc(disp)} {len(names)}</span>')
         rows.append(f'<div style="margin:6px 0"><span class="sj-muted" style="font-size:11px;margin-right:6px">{label}</span>'
                     f'{" ".join(chips)}</div>')
