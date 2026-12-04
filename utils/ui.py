@@ -193,8 +193,9 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
 .sj-chat{ display:flex; flex-direction:column; gap:10px; padding:4px 2px 8px; }
 .sj-msg{ display:flex; gap:8px; align-items:flex-end; }
 .sj-msg.me{ flex-direction:row-reverse; }
+.sj-msg > div:not(.sj-time):not(.sj-avatar){ max-width:78%; min-width:0; }
 .sj-msg .who{ font-size:10.5px; color:var(--muted); margin-bottom:3px; }
-.sj-bubble{ max-width:78%; padding:9px 12px; border-radius:16px 16px 16px 5px;
+.sj-bubble{ max-width:100%; padding:9px 12px; border-radius:16px 16px 16px 5px;
   background:#1B2429; border:1px solid var(--line); font-size:13.5px; line-height:1.45;
   white-space:pre-wrap; word-break:break-word; }
 .sj-msg.me .sj-bubble{ background:linear-gradient(135deg,#C8FF55,#A6EE2C); color:#0B1206;
