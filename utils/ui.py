@@ -116,16 +116,62 @@ div[class*="st-key-mainnav"]{
   padding: 6px !important; box-shadow: 0 12px 34px rgba(0,0,0,.55) !important;
   backdrop-filter: blur(16px) !important;
 }
-div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{ gap: 3px !important; }
+/* 하단 내비는 어떤 폭에서도 절대 세로로 쌓이지 않는다(모바일에서 8줄로 쌓이던 문제) */
+div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{
+  display: flex !important; flex-direction: row !important; flex-wrap: nowrap !important;
+  gap: 3px !important; overflow-x: auto !important; scrollbar-width: none !important;
+  -webkit-overflow-scrolling: touch;
+}
+div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{ display: none !important; }
+div[class*="st-key-mainnav"] div[data-testid="stColumn"]{
+  min-width: 0 !important; width: auto !important; flex: 1 1 0 !important; max-width: none !important;
+}
+div[class*="st-key-mainnav"] div[data-testid="stColumn"] > div{ min-width: 0 !important; }
+div[class*="st-key-mainnav"] .stButton, div[class*="st-key-mainnav"] .stButton > button{
+  width: 100% !important;
+}
 div[class*="st-key-mainnav"] .stButton > button{
   min-height: 52px !important; border-radius: 14px !important; font-size: 10.5px !important;
-  padding: 3px 0 !important; line-height: 1.2 !important; background: transparent !important;
-  border: 1px solid transparent !important; color: #9AA8AE !important;
+  padding: 3px 2px !important; line-height: 1.15 !important; background: transparent !important;
+  border: 1px solid transparent !important; color: #9AA8AE !important; white-space: nowrap !important;
 }
 div[class*="st-key-mainnav"] .stButton > button:hover{ background: rgba(255,255,255,.05) !important; }
 div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
   background: rgba(182,255,59,.16) !important; color: var(--volt) !important;
   border: 1px solid rgba(182,255,59,.45) !important; box-shadow: none;
+}
+
+/* ---------- 모바일(≤768px) ---------- */
+@media (max-width: 768px){
+  .block-container{
+    padding-left: .7rem !important; padding-right: .7rem !important;
+    padding-top: .7rem !important; padding-bottom: 5.8rem !important;
+  }
+  .sj-appbar{ flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
+  .sj-brand{ min-width: 0; }
+  .sj-logo{ font-size: 13.5px; letter-spacing: .12em; }
+  .sj-sub{ font-size: 9.5px; }
+  .sj-userchip{ padding: 4px 9px 4px 6px; font-size: 11px; }
+  .sj-hero{ padding: 15px; border-radius: 20px; margin-bottom: 11px; }
+  .sj-hero .sj-row{ flex-wrap: wrap; }
+  .sj-h1{ font-size: 21px; margin: 4px 0 2px; }
+  .sj-h2{ font-size: 16px; }
+  .sj-muted{ font-size: 11.5px; }
+  .sj-card{ padding: 13px; border-radius: 17px; }
+  .sj-row{ gap: 6px; }
+  .sj-stat{ padding: 10px 11px; }
+  .sj-stat .v{ font-size: 17px; }
+  .sj-me{ width: 52px; height: 52px; font-size: 20px; }
+  div[class*="st-key-mainnav"]{
+    bottom: 6px !important; width: calc(100vw - 10px) !important;
+    padding: 4px !important; border-radius: 16px !important;
+  }
+  div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{ gap: 1px !important; }
+  div[class*="st-key-mainnav"] .stButton > button{
+    min-height: 44px !important; font-size: 9.5px !important; border-radius: 11px !important;
+    padding: 2px 0 !important; letter-spacing: -.2px !important; white-space: normal !important;
+  }
+  div[class*="st-key-mainnav"] .stButton > button p{ font-size: 9.5px !important; line-height: 1.05 !important; }
 }
 
 /* ---------- 카드/공통 ---------- */
