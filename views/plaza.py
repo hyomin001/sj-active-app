@@ -7,7 +7,7 @@ from utils.flash import flash
 
 
 def _bamboo(user: dict):
-    ui.md(ui.section("🎋 대나무숲", "작성자는 아무에게도 보이지 않아요(익명)"))
+    ui.md(ui.section("🎋 대나무숲", "다른 회원에게는 작성자가 보이지 않아요"))
     with st.form("bamboo_form", clear_on_submit=True):
         text = st.text_area("하고 싶은 말", placeholder="익명으로 편하게 남겨보세요. 서로 존중하는 말로!",
                             height=90, max_chars=600)
@@ -65,11 +65,12 @@ def _bamboo(user: dict):
                     flash(msg, "success" if ok else "error")
                     st.rerun()
         st.write("")
+    st.caption("글·댓글에는 익명 별칭만 보입니다. 다만 운영자(DB 접근 권한자)는 기술적으로 작성자를 확인할 수 있어요.")
 
 
 def _praise(user: dict):
     unread = db.praise_unread_count(user["id"])
-    ui.md(ui.section("💌 비밀 칭찬 쪽지", "받는 사람에게는 보낸 사람이 절대 보이지 않아요",
+    ui.md(ui.section("💌 비밀 칭찬 쪽지", "화면에는 보낸 사람이 표시되지 않아요",
                            right=f'<span class="sj-chip coral">받은 쪽지 {unread}</span>'))
 
     members = [u for u in db.list_users() if str(u["_id"]) != user["id"]]
@@ -113,7 +114,7 @@ def _praise(user: dict):
 
 def render(user: dict):
     ui.md(ui.hero("PLAZA", "광장", "익명 대나무숲과 비밀 칭찬으로 서로를 응원해요",
-                        right=f'<span class="sj-chip cyan">🎋 익명 보장</span>'))
+                        right=f'<span class="sj-chip cyan">🎋 다른 회원에게는 익명</span>'))
     t1, t2 = st.tabs(["🎋 대나무숲", "💌 비밀 칭찬"])
     with t1:
         _bamboo(user)

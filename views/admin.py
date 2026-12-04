@@ -3,7 +3,7 @@
 import streamlit as st
 
 from utils import db, logic, ui
-from utils.constants import DEPARTMENTS
+from utils.constants import DEFAULT_INVITE_CODE, DEPARTMENTS
 from utils.flash import flash
 
 
@@ -35,6 +35,53 @@ def _members():
                     db.delete_user(str(u["_id"]))
                     flash(f'{u["nickname"]} 회원을 삭제했어요.')
                     st.rerun()
+
+
+def _photo_storage():
+    """사진 총 용량 게이지 + 오래된 사진 정리."""
+    stats = db.photo_storage_stats()
+    used = stats["total_bytes"] / 1024 / 1024
+    limit = stats["limit_bytes"] / 1024 / 1024
+    ui.md(ui.section("📸 사진 저장 용량", f"{used:.1f}MB / {limit:.0f}MB · {stats['count']}장"))
+    ui.md(ui.progress(min(1.0, stats["ratio"]), f'{stats["pct"]:.1f}% 사용',
+                      "정리 필요" if stats["over"] else "여유 있음"))
+    if stats["over"]:
+        st.error("설정한 사진 용량을 넘었어요. 오래된 사진부터 자동 정리되지만, 관리자 정리를 권장해요.")
+    elif stats["warn"]:
+        st.warning("사진 용량이 80%를 넘었어요. 오래된 사진을 정리해주세요.")
+    with st.expander("🧹 사진 용량 정리"):
+        st.caption("좋아요가 많은 사진과 관리자가 고정(📌)한 사진은 남기고, 오래된 사진부터 지워 한도의 85%까지 줄여요.")
+        keep_likes = st.number_input("좋아요가 이 개수 이상인 사진은 보존", min_value=0, max_value=50,
+                                     value=3, step=1, key="clean_keep_likes")
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("미리보기", key="clean_preview_btn", use_container_width=True):
+                st.session_state["clean_preview"] = db.cleanup_photos(keep_likes=int(keep_likes), dry_run=True)
+        with c2:
+            if st.button("정리 실행", key="clean_run_btn", type="primary", use_container_width=True):
+                res = db.cleanup_photos(keep_likes=int(keep_likes))
+                flash(f'{res["deleted"]}장 정리 · {res["freed_bytes"] / 1024 / 1024:.1f}MB 확보')
+                st.rerun()
+        preview = st.session_state.get("clean_preview")
+        if preview:
+            st.caption(f'정리 대상 {preview["deleted"]}장 · {preview["freed_bytes"] / 1024 / 1024:.1f}MB '
+                       f'· 보존 {preview["skipped"]}장')
+
+
+def _features(user: dict):
+    """랭킹·라이벌·레이스 표시 ON/OFF (기본값 ON)."""
+    ui.md(ui.section("⚙️ 화면 표시 설정", "회칙: 기록은 개인 간 경쟁보다 본인 향상 중심"))
+    feats = db.get_features()
+    with st.form("feature_form"):
+        values = {}
+        for key, label in db.FEATURE_KEYS.items():
+            values[key] = st.checkbox(f"{label} 표시", value=feats.get(key, True), key=f"feat_{key}")
+        if st.form_submit_button("설정 저장", use_container_width=True):
+            for key, on in values.items():
+                db.set_feature(key, on)
+            flash("화면 표시 설정을 저장했어요.")
+            st.rerun()
+    st.caption("끄면 홈·클럽·러닝 화면에서 해당 영역이 숨겨져요. 기록·뱃지·EXP는 그대로 유지됩니다.")
 
 
 def _notices(user: dict):
@@ -123,6 +170,10 @@ def render(user: dict):
     ui.md(ui.hero("ADMIN", "관리자 페이지", "회원 · 공지 · 신고 · 일정을 관리합니다",
                         right='<span class="sj-chip coral">운영진 전용</span>'))
 
+    if db.invite_code().strip().upper() == DEFAULT_INVITE_CODE.strip().upper():
+        st.warning("초대코드가 기본값 그대로예요. Streamlit Secrets의 CLUB_INVITE_CODE를 동호회 전용 코드로 바꿔주세요. "
+                   "기본값을 아는 사람은 누구나 가입할 수 있어요.")
+
     db_stats = {
         "members": db.get_db().users.count_documents({}),
         "runs": db.get_db().runs.count_documents({}),
@@ -153,6 +204,10 @@ def render(user: dict):
                 db.set_challenge(tgt)
                 flash(f"이번 달 목표를 {logic.fmt_km(tgt)}km로 설정했어요.")
                 st.rerun()
+
+    _features(user)
+    _photo_storage()
+    st.write("")
 
     t1, t2, t3, t4 = st.tabs(["👥 회원", "📢 공지", "🚨 신고", "📅 일정"])
     with t1:

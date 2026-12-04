@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""동호회 킬러 기능: 합산 챌린지 · 팀 대항전 · 1:1 라이벌 · 뱃지 도감 · 코스 추천 · N빵 정산기."""
+"""동호회 킬러 기능: 합산 챌린지 · 이번 달 개인 레이스 · 1:1 라이벌 · 뱃지 도감 · 코스 추천 · N빵 정산기."""
 import datetime as dt
 
 import streamlit as st
@@ -30,9 +30,10 @@ def _challenge_tab(user: dict):
     st.caption(f"남은 {left}일 · 하루 {logic.fmt_km(cp['remaining'] / max(1, left))}km씩 · "
                f"이번 달 {summary['run_count_month']}회 · {summary['members']}명 참여")
 
-    ui.md(ui.section("🏇 이번 달 개인 레이스", "개인 누적 거리 순위 · 1위가 결승선",
-                     right='<span class="sj-chip volt">TOP 10</span>'))
-    ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), user["id"])}</div>')
+    if db.get_features().get("race", True):
+        ui.md(ui.section("🏇 이번 달 개인 레이스", "개인 누적 거리 순위 · 1위가 결승선",
+                         right='<span class="sj-chip volt">TOP 10</span>'))
+        ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), user["id"])}</div>')
 
     mvp = db.weekly_mvp()
     if mvp:
@@ -230,14 +231,12 @@ def _settle_tab(user: dict):
 def render(user: dict):
     ui.md(ui.hero("CLUB MODE", "클럽 하우스", "챌린지 · 라이벌 · 뱃지 · 코스 · 정산까지 한곳에서",
                         right=f'<span class="sj-chip volt">Lv.{db.get_progress(user["id"])["level"]}</span>'))
-    t1, t2, t3, t4, t5 = st.tabs(["🏁 챌린지", "⚔️ 라이벌", "🎖️ 뱃지", "🗺️ 코스", "🧾 정산기"])
-    with t1:
-        _challenge_tab(user)
-    with t2:
-        _rival_tab(user)
-    with t3:
-        _badge_tab(user)
-    with t4:
-        _course_tab(user)
-    with t5:
-        _settle_tab(user)
+    feats = db.get_features()
+    sections = [("🏁 챌린지", _challenge_tab)]
+    if feats.get("rival", True):
+        sections.append(("⚔️ 라이벌", _rival_tab))
+    sections += [("🎖️ 뱃지", _badge_tab), ("🗺️ 코스", _course_tab), ("🧾 정산기", _settle_tab)]
+    tabs = st.tabs([label for label, _fn in sections])
+    for tab, (_label, fn) in zip(tabs, sections):
+        with tab:
+            fn(user)

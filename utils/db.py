@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import hashlib
 import io
 import random
 import re
@@ -34,6 +35,25 @@ from utils.constants import (
     MISSIONS,
     SECURITY_QUESTIONS,
 )
+
+# ============================================================
+# 정책 상수
+# ============================================================
+MIN_PACE_SEC = 120            # 2:00/km보다 빠른 기록은 비정상(자전거·차량 등)로 본다
+DAILY_EXP_CAPS = {"run": 3, "photo": 3, "bamboo": 3, "comment": 10, "chat": 10}
+LOCK_MAX_FAILS = 5            # 연속 실패 5회
+LOCK_MINUTES = 15             # 15분 잠금
+SESSION_COOKIE = "sj_session"
+SESSION_DAYS = 30
+DEFAULT_PHOTO_STORAGE_MB = 512
+COMMON_PASSWORDS = {
+    "123456", "1234567", "12345678", "123456789", "passwd", "password", "password1",
+    "qwerty", "qwerty123", "qwertyuiop", "asdfgh", "asdf1234", "abc123", "abcd1234",
+    "111111", "000000", "121212", "123123", "112233", "654321", "1q2w3e4r", "1q2w3e",
+    "admin", "admin123", "administrator", "letmein", "iloveyou", "welcome", "monkey",
+    "dragon", "football", "baseball", "sunshine", "princess", "kakao", "naver",
+}
+FEATURE_KEYS = {"ranking": "랭킹", "rival": "라이벌", "race": "이번 달 개인 레이스"}
 
 _TEST_DB = None
 
@@ -96,6 +116,7 @@ def init_indexes():
     db.missions.create_index([("user_id", ASCENDING), ("date", ASCENDING)], unique=True)
     db.attendance.create_index([("user_id", ASCENDING), ("date", ASCENDING)], unique=True)
     db.exp_log.create_index([("user_id", ASCENDING), ("dedupe", ASCENDING)], unique=True)
+    db.exp_log.create_index([("user_id", ASCENDING), ("kind", ASCENDING), ("created_at", ASCENDING)])
     db.badges.create_index([("user_id", ASCENDING), ("badge_id", ASCENDING)], unique=True)
     db.badges.create_index([("user_id", ASCENDING), ("earned_at", DESCENDING)])
     db.photos.create_index([("created_at", DESCENDING)])
@@ -108,6 +129,15 @@ def init_indexes():
     db.reports.create_index([("created_at", DESCENDING)])
     db.presence.create_index("user_id", unique=True)
     db.events.create_index([("date", ASCENDING), ("type", ASCENDING)])
+    # 로그인 유지(쿠키 세션) — 만료된 토큰은 MongoDB TTL이 알아서 지운다
+    db.sessions.create_index("token_hash", unique=True)
+    db.sessions.create_index([("user_id", ASCENDING)])
+    db.sessions.create_index("expires_at", expireAfterSeconds=0)
+    # 로그인 실패 기록 — 잠금이 풀린 뒤에도 하루가 지나면 사라진다(TTL)
+    db.login_attempts.create_index("expires_at", expireAfterSeconds=0)
+    # 일반 투표
+    db.polls.create_index([("created_at", DESCENDING)])
+    db.polls.create_index([("closes_at", ASCENDING)])
 
 
 # ============================================================
@@ -152,6 +182,126 @@ def set_challenge(target_km, month: Optional[str] = None):
     set_setting("challenge", {"month": month or logic.month_key(), "target_km": float(target_km)})
 
 
+def get_features() -> dict:
+    """관리자 ON/OFF 설정. 키가 없으면 기본값 ON(기존 화면 그대로)."""
+    raw = get_setting("features", {}) or {}
+    return {key: bool(raw.get(key, True)) for key in FEATURE_KEYS}
+
+
+def set_feature(key: str, enabled: bool):
+    if key not in FEATURE_KEYS:
+        return False, "알 수 없는 설정이에요."
+    current = get_setting("features", {}) or {}
+    current[key] = bool(enabled)
+    set_setting("features", current)
+    return True, f"{FEATURE_KEYS[key]} 표시를 {'켜' if enabled else '껐'}어요."
+
+
+# ============================================================
+# 비밀번호 정책 / 로그인 잠금
+# ============================================================
+def _is_sequential_digits(text: str) -> bool:
+    """123456 / 654321 / 135790 처럼 숫자가 일정 간격으로 이어지는지."""
+    if not re.fullmatch(r"\d+", text or ""):
+        return False
+    diffs = {int(b) - int(a) for a, b in zip(text, text[1:])}
+    return len(diffs) == 1 and next(iter(diffs)) in (1, -1)
+
+
+def password_policy_error(password, username: str = "") -> Optional[str]:
+    """가입·변경·재설정에 쓰는 비밀번호 정책. 통과하면 None."""
+    pw = (password or "")
+    low = pw.strip().lower()
+    if len(pw) < 6:
+        return "비밀번호는 6자 이상이어야 해요."
+    if low in COMMON_PASSWORDS:
+        return "너무 흔한 비밀번호예요. 다른 비밀번호를 사용해주세요."
+    if username and low == str(username).strip().lower():
+        return "아이디와 같은 비밀번호는 사용할 수 없어요."
+    if _is_sequential_digits(pw):
+        return "123456처럼 연속된 숫자만으로 된 비밀번호는 사용할 수 없어요."
+    if len(set(pw)) == 1:
+        return "같은 문자만 반복된 비밀번호는 사용할 수 없어요."
+    return None
+
+
+def _attempt_key(scope: str, username: str) -> str:
+    return f"{scope}:{(username or '').strip().lower()}"
+
+
+def locked_minutes(scope: str, username: str) -> int:
+    """잠겨 있으면 남은 분(올림), 아니면 0."""
+    doc = get_db().login_attempts.find_one({"_id": _attempt_key(scope, username)})
+    if not doc or not doc.get("locked_until"):
+        return 0
+    until = doc["locked_until"]
+    now = _now()
+    if until <= now:
+        return 0
+    return max(1, int((until - now).total_seconds() // 60) + 1)
+
+
+def _record_auth_failure(scope: str, username: str) -> None:
+    now = _now()
+    key = _attempt_key(scope, username)
+    doc = get_db().login_attempts.find_one({"_id": key}) or {}
+    locked_until = doc.get("locked_until")
+    fails = int(doc.get("fails", 0) or 0) + 1
+    if locked_until and locked_until <= now:
+        fails = 1  # 이전 잠금은 풀렸으니 새로 센다
+    upd = {"fails": fails, "last_at": now, "expires_at": now + timedelta(days=1)}
+    if fails >= LOCK_MAX_FAILS:
+        upd["locked_until"] = now + timedelta(minutes=LOCK_MINUTES)
+        upd["fails"] = 0
+    get_db().login_attempts.update_one({"_id": key}, {"$set": upd}, upsert=True)
+
+
+def clear_auth_failures(scope: str, username: str) -> None:
+    get_db().login_attempts.delete_one({"_id": _attempt_key(scope, username)})
+
+
+# ============================================================
+# 로그인 유지 세션(쿠키 토큰)
+# ============================================================
+def _token_hash(token: str) -> str:
+    return hashlib.sha256(str(token).encode("utf-8")).hexdigest()
+
+
+def create_session(user_id, days: int = SESSION_DAYS):
+    """무작위 토큰을 발급하고 DB에는 SHA-256 해시 + 만료시각만 저장한다."""
+    token = _secrets.token_urlsafe(32)
+    expires_at = _now() + timedelta(days=days)
+    get_db().sessions.insert_one({
+        "token_hash": _token_hash(token), "user_id": str(user_id),
+        "created_at": _now(), "expires_at": expires_at,
+    })
+    return token, expires_at
+
+
+def user_by_session_token(token: str):
+    """유효한 세션 토큰이면 해당 사용자 문서, 아니면 None."""
+    if not token:
+        return None
+    doc = get_db().sessions.find_one({"token_hash": _token_hash(token),
+                                      "expires_at": {"$gt": _now()}})
+    if not doc:
+        return None
+    return get_user_by_id(doc.get("user_id"))
+
+
+def revoke_session(token: str) -> None:
+    if token:
+        get_db().sessions.delete_one({"token_hash": _token_hash(token)})
+
+
+def revoke_all_sessions(user_id, keep_token: str = "") -> int:
+    """해당 회원의 세션을 모두 폐기(현재 토큰은 예외 가능)."""
+    query = {"user_id": str(user_id)}
+    if keep_token:
+        query["token_hash"] = {"$ne": _token_hash(keep_token)}
+    return get_db().sessions.delete_many(query).deleted_count
+
+
 # ============================================================
 # 회원
 # ============================================================
@@ -177,6 +327,9 @@ def create_user(username, password, nickname, department, security_question, sec
         return False, "아이디는 영문·숫자·_ . - 만 사용해 3~24자로 입력해주세요."
     if len(password) < 6:
         return False, "비밀번호는 6자 이상이어야 해요."
+    policy_error = password_policy_error(password, username)
+    if policy_error:
+        return False, policy_error
     if len(nickname) > 16:
         return False, "닉네임은 16자 이내로 입력해주세요."
     if any(ch in nickname for ch in "<>") or not nickname:
@@ -219,14 +372,23 @@ def create_user(username, password, nickname, department, security_question, sec
 
 
 def authenticate(username, password):
-    user = get_db().users.find_one({"username": (username or "").strip()})
+    """아이디·비밀번호 확인. 5회 연속 실패하면 15분 동안 잠근다."""
+    username = (username or "").strip()
+    if not username:
+        return None
+    if locked_minutes("login", username):
+        return None
+    user = get_db().users.find_one({"username": username})
     if not user:
+        _record_auth_failure("login", username)
         return None
     try:
         if verify_password(password, user["salt"], user["pw_hash"]):
+            clear_auth_failures("login", username)
             return user
     except Exception:
-        return None
+        pass
+    _record_auth_failure("login", username)
     return None
 
 
@@ -297,9 +459,14 @@ def change_password(user_id, current_password, new_password):
     user = get_user_by_id(user_id)
     if not user or not verify_password(current_password, user["salt"], user["pw_hash"]):
         return False, "현재 비밀번호가 일치하지 않아요."
+    policy_error = password_policy_error(new_password, user.get("username", ""))
+    if policy_error:
+        return False, policy_error
     salt, pw_hash = hash_password(new_password)
     get_db().users.update_one({"_id": user["_id"]}, {"$set": {"salt": salt, "pw_hash": pw_hash}})
-    return True, "비밀번호를 변경했어요."
+    # 비밀번호가 바뀌면 저장된 로그인 세션은 모두 폐기한다
+    revoke_all_sessions(user_id)
+    return True, "비밀번호를 변경했어요. 보안을 위해 다시 로그인해주세요."
 
 
 def get_security_question(username):
@@ -310,25 +477,38 @@ def get_security_question(username):
 
 
 def reset_password_with_security(username, answer, new_password):
-    user = get_db().users.find_one({"username": (username or "").strip()})
+    username = (username or "").strip()
+    if locked_minutes("reset", username):
+        return False, "비밀번호 재설정 시도가 너무 많아요. 잠시 후 다시 시도해주세요."
+    user = get_db().users.find_one({"username": username})
     if not user or not user.get("security_answer_hash"):
         return False, "본인 확인 정보가 없는 계정이에요. 운영진에게 문의해주세요."
     if len(new_password or "") < 6:
         return False, "새 비밀번호는 6자 이상이어야 해요."
+    policy_error = password_policy_error(new_password, user.get("username", ""))
+    if policy_error:
+        return False, policy_error
     if not verify_password((answer or "").strip().lower(),
                            user["security_answer_salt"], user["security_answer_hash"]):
+        _record_auth_failure("reset", username)
         return False, "답변이 일치하지 않아요."
+    clear_auth_failures("reset", username)
     salt, pw_hash = hash_password(new_password)
     get_db().users.update_one({"_id": user["_id"]}, {"$set": {"salt": salt, "pw_hash": pw_hash}})
+    revoke_all_sessions(user["_id"])
     return True, "비밀번호를 재설정했어요. 새 비밀번호로 로그인해주세요."
 
 
 def admin_reset_password(user_id):
     alphabet = _string.ascii_letters + _string.digits
-    temp = "".join(_secrets.choice(alphabet) for _ in range(10))
+    while True:
+        temp = "".join(_secrets.choice(alphabet) for _ in range(12))
+        if not password_policy_error(temp):
+            break
     salt, pw_hash = hash_password(temp)
     get_db().users.update_one({"_id": ObjectId(str(user_id))},
                               {"$set": {"salt": salt, "pw_hash": pw_hash}})
+    revoke_all_sessions(user_id)
     return temp
 
 
@@ -348,6 +528,7 @@ def delete_user(user_id):
     db.rivals.delete_many({"$or": [{"a_id": uid}, {"b_id": uid}]})
     db.rival_history.delete_many({"$or": [{"a_id": uid}, {"b_id": uid}]})
     db.bamboo.update_many({}, {"$pull": {"comments": {"user_id": uid}}})
+    db.sessions.delete_many({"user_id": uid})
     if user:
         db.notices.delete_many({"created_by": uid})
     return True
@@ -403,6 +584,21 @@ def add_exp(user_id, exp: int = 0, point: int = 0, kind: str = "", dedupe: str =
     get_db().users.update_one({"_id": ObjectId(uid)}, {"$inc": {"exp": int(exp), "points": int(point)}})
     user = get_db().users.find_one({"_id": ObjectId(uid)}, {"exp": 1}) or {}
     return True, logic.level_info(user.get("exp", 0))
+
+
+def daily_exp_count(user_id, kind: str) -> int:
+    """오늘(KST) 해당 종류로 EXP를 받은 횟수."""
+    since = datetime.fromisoformat(logic.today_kst() + "T00:00:00")
+    return get_db().exp_log.count_documents(
+        {"user_id": str(user_id), "kind": kind, "created_at": {"$gte": since}})
+
+
+def _add_exp_capped(user_id, exp: int, point: int, kind: str, dedupe: str = ""):
+    """종류별 하루 한도 안에서만 EXP를 지급한다. (한도 초과해도 데이터 저장은 그대로)"""
+    cap = DAILY_EXP_CAPS.get(kind)
+    if cap is not None and daily_exp_count(user_id, kind) >= cap:
+        return False, None
+    return add_exp(user_id, exp, point, kind=kind, dedupe=dedupe)
 
 
 def get_progress(user_id) -> dict:
@@ -461,6 +657,13 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
     if logic.parse_date(date_str) > logic.now_kst().date():
         return False, "오늘 이후 날짜로는 기록할 수 없어요.", None
     pace = logic.calc_pace(duration, km)
+    raw_pace = duration / km
+    if raw_pace < MIN_PACE_SEC:
+        return False, "페이스가 2분/km보다 빨라요. 거리와 시간을 다시 확인해주세요.", None
+    dup = get_db().runs.find_one({"user_id": user["id"], "date": date_str,
+                                 "distance_km": round(km, 3), "duration_sec": duration})
+    if dup:
+        return False, "같은 날짜·거리·시간의 기록이 이미 있어요. 중복 저장은 막았어요.", None
     doc = {
         "user_id": user["id"], "nickname": user["nickname"], "department": user["department"],
         "date": date_str, "distance_km": round(km, 3), "duration_sec": duration,
@@ -470,22 +673,38 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
     res = get_db().runs.insert_one(doc)
     rid = str(res.inserted_id)
     exp, point = logic.run_rewards(km)
-    add_exp(user["id"], exp, point, kind="run", dedupe=f"run:{rid}")
+    awarded, _lv = _add_exp_capped(user["id"], exp, point, kind="run", dedupe=f"run:{rid}")
     if share_chat:
         send_message(room, user,
                      f"{date_str[5:]} {logic.fmt_km(km)}km 완주! "
                      f"{logic.fmt_duration(duration)} · {logic.fmt_pace(pace)}/km",
                      kind="run", ref_id=rid, award=False)
-    return True, f"{logic.fmt_km(km)}km 기록 완료! +{exp} EXP", rid
+    if awarded:
+        return True, f"{logic.fmt_km(km)}km 기록 완료! +{exp} EXP", rid
+    return True, f"{logic.fmt_km(km)}km 기록 완료! (오늘 러닝 EXP 한도 도달)", rid
 
 
 def delete_run(user_id, run_id):
+    """기록 삭제 + 그 기록으로 받은 EXP·포인트 회수(0 미만으로 내려가지 않음)."""
     db = get_db()
     oid = _oid(run_id)
     if not oid:
         return False, "기록을 찾을 수 없어요."
-    res = db.runs.delete_one({"_id": oid, "user_id": str(user_id)})
-    return (True, "기록을 삭제했어요.") if res.deleted_count else (False, "기록을 찾을 수 없어요.")
+    uid = str(user_id)
+    run = db.runs.find_one({"_id": oid, "user_id": uid})
+    if not run:
+        return False, "기록을 찾을 수 없어요."
+    res = db.runs.delete_one({"_id": oid, "user_id": uid})
+    if not res.deleted_count:
+        return False, "기록을 찾을 수 없어요."
+    exp_doc = db.exp_log.find_one({"user_id": uid, "dedupe": f"run:{oid}"})
+    if exp_doc:
+        user = db.users.find_one({"_id": ObjectId(uid)}) or {}
+        new_exp = max(0, int(user.get("exp", 0) or 0) - int(exp_doc.get("exp", 0) or 0))
+        new_point = max(0, int(user.get("points", 0) or 0) - int(exp_doc.get("point", 0) or 0))
+        db.users.update_one({"_id": ObjectId(uid)}, {"$set": {"exp": new_exp, "points": new_point}})
+        db.exp_log.delete_one({"_id": exp_doc["_id"]})
+    return True, "기록을 삭제했어요."
 
 
 def my_runs(user_id, limit: int = 50) -> list:
@@ -604,7 +823,7 @@ def ranking_total_distance(limit: int = 100) -> list:
 
 def ranking_best_pace(min_km: float = 3.0, limit: int = 100) -> list:
     best = {}
-    for r in get_db().runs.find({"pace_sec": {"$ne": None}}):
+    for r in get_db().runs.find({"pace_sec": {"$gt": 0}}):
         if (logic.to_float(r.get("distance_km"), 0) or 0) < min_km:
             continue
         uid = r["user_id"]
@@ -806,10 +1025,11 @@ def mission_done_count(user_id) -> int:
 # ============================================================
 # 활동 사진 갤러리
 # ============================================================
-MAX_PHOTO_SIDE = 1600
+MAX_PHOTO_SIDE = 1080
+PHOTO_JPEG_QUALITY = 75
 
 
-def process_image(raw: bytes, max_side: int = MAX_PHOTO_SIDE, quality: int = 82) -> bytes:
+def process_image(raw: bytes, max_side: int = MAX_PHOTO_SIDE, quality: int = PHOTO_JPEG_QUALITY) -> bytes:
     """업로드 사진을 EXIF 회전 보정 + 리사이즈 + JPEG 압축해 용량을 줄인다."""
     img = Image.open(io.BytesIO(raw))
     img = ImageOps.exif_transpose(img)
@@ -839,11 +1059,20 @@ def add_photo(user: dict, raw: bytes, caption: str, meet_tag: str = "", date_str
     doc = {
         "user_id": user["id"], "nickname": user["nickname"], "department": user["department"],
         "caption": (caption or "").strip()[:300], "meet_tag": (meet_tag or "").strip()[:30],
-        "date": date_str, "data": data, "likes": [], "comments": [], "created_at": _now(),
+        "date": date_str, "data": data, "size_bytes": len(data), "likes": [], "comments": [],
+        "pinned": False, "created_at": _now(),
     }
     res = get_db().photos.insert_one(doc)
-    add_exp(user["id"], 25, 10, kind="photo", dedupe=f"photo:{res.inserted_id}")
-    return True, "사진을 올렸어요! +25 EXP", str(res.inserted_id)
+    awarded, _lv = _add_exp_capped(user["id"], 25, 10, kind="photo", dedupe=f"photo:{res.inserted_id}")
+    # 저장 한도를 넘으면 오래된 사진부터 자동 정리(좋아요 많은·고정 사진은 보존)
+    try:
+        if photo_storage_stats()["over"]:
+            cleanup_photos()
+    except Exception:
+        pass
+    if awarded:
+        return True, "사진을 올렸어요! +25 EXP", str(res.inserted_id)
+    return True, "사진을 올렸어요! (오늘 사진 EXP 한도 도달)", str(res.inserted_id)
 
 
 def list_photos(meet_tag: str = "", month: str = "", date_str: str = "", limit: int = 40) -> list:
@@ -857,12 +1086,29 @@ def list_photos(meet_tag: str = "", month: str = "", date_str: str = "", limit: 
     return list(get_db().photos.find(q, {"data": 0}).sort("created_at", DESCENDING).limit(limit))
 
 
-def photo_bytes(photo_id):
+def _photo_bytes_uncached(photo_id: str):
     oid = _oid(photo_id)
     if not oid:
         return None
     doc = get_db().photos.find_one({"_id": oid}, {"data": 1})
     return doc.get("data") if doc else None
+
+
+@st.cache_data(ttl=3600, max_entries=60, show_spinner=False)
+def _photo_bytes_cached(photo_id: str):
+    """같은 사진을 다시 읽지 않도록 1시간 동안 캐싱(사진 ID 문자열로 키를 만든다)."""
+    return _photo_bytes_uncached(photo_id)
+
+
+def photo_bytes(photo_id):
+    pid = str(photo_id or "")
+    if not pid:
+        return None
+    try:
+        return _photo_bytes_cached(pid)
+    except Exception:
+        # Streamlit 런타임 밖(단위 테스트 등)에서도 동작하게 폴백
+        return _photo_bytes_uncached(pid)
 
 
 def photo_tags() -> list:
@@ -892,14 +1138,27 @@ def add_photo_comment(photo_id, user: dict, text: str):
     oid = _oid(photo_id)
     if not oid:
         return False, "사진을 찾을 수 없어요."
-    comment = {"user_id": user["id"], "nickname": user["nickname"], "text": text[:300],
-               "created_at": _now()}
+    comment = {"_id": ObjectId(), "user_id": user["id"], "nickname": user["nickname"],
+               "text": text[:300], "created_at": _now()}
     res = get_db().photos.update_one({"_id": oid}, {"$push": {"comments": comment}})
     if not res.modified_count:
         return False, "사진을 찾을 수 없어요."
-    add_exp(user["id"], 5, 2, kind="comment",
-            dedupe=f"pcomment:{oid}:{user['id']}:{int(_now().timestamp())}")
-    return True, "댓글을 남겼어요."
+    awarded, _lv = _add_exp_capped(user["id"], 5, 2, kind="comment",
+                                   dedupe=f"pcomment:{comment['_id']}")
+    return True, ("댓글을 남겼어요. +5 EXP" if awarded else "댓글을 남겼어요. (오늘 댓글 EXP 한도 도달)")
+
+
+def set_photo_pinned(photo_id, user: dict, pinned: bool):
+    """관리자가 사진을 고정하면 용량 자동 정리에서 제외된다."""
+    if not user.get("is_admin"):
+        return False, "관리자만 고정할 수 있어요."
+    oid = _oid(photo_id)
+    if not oid:
+        return False, "사진을 찾을 수 없어요."
+    res = get_db().photos.update_one({"_id": oid}, {"$set": {"pinned": bool(pinned)}})
+    if not res.matched_count:
+        return False, "사진을 찾을 수 없어요."
+    return True, ("사진을 고정했어요. 용량 정리에서 제외됩니다." if pinned else "사진 고정을 해제했어요.")
 
 
 def delete_photo(photo_id, user: dict):
@@ -910,7 +1169,88 @@ def delete_photo(photo_id, user: dict):
     if doc["user_id"] != user["id"] and not user.get("is_admin"):
         return False, "내 사진만 삭제할 수 있어요."
     get_db().photos.delete_one({"_id": oid})
+    try:
+        _photo_bytes_cached.clear()
+    except Exception:
+        pass
     return True, "사진을 삭제했어요."
+
+
+def photo_storage_limit_bytes() -> int:
+    raw = _secret("PHOTO_STORAGE_LIMIT_MB", DEFAULT_PHOTO_STORAGE_MB)
+    try:
+        mb = float(raw)
+    except (TypeError, ValueError):
+        mb = DEFAULT_PHOTO_STORAGE_MB
+    return int(max(1.0, mb) * 1024 * 1024)
+
+
+def _photo_size(doc: dict) -> int:
+    size = doc.get("size_bytes")
+    if size is None:
+        size = len(doc.get("data") or b"")
+    return int(size or 0)
+
+
+def photo_storage_stats() -> dict:
+    """사진 총 용량과 한도 대바 사용률(관리자 게이지용)."""
+    db = get_db()
+    total = 0
+    count = 0
+    try:
+        for row in db.photos.aggregate([{"$group": {"_id": None, "total": {"$sum": {"$ifNull": ["$size_bytes", 0]}},
+                                                   "count": {"$sum": 1}}}]):
+            total += int(row.get("total") or 0)
+            count += int(row.get("count") or 0)
+        # size_bytes가 없는 예전 사진은 실제 바이트로 한 번 더 합산
+        for doc in db.photos.find({"size_bytes": {"$exists": False}}, {"data": 1}):
+            total += len(doc.get("data") or b"")
+    except Exception:
+        total, count = 0, 0
+        for doc in db.photos.find({}, {"data": 1, "size_bytes": 1}):
+            total += _photo_size(doc)
+            count += 1
+    limit = photo_storage_limit_bytes()
+    ratio = (total / limit) if limit else 0.0
+    return {"count": count, "total_bytes": total, "limit_bytes": limit, "ratio": ratio,
+            "pct": ratio * 100, "warn": ratio >= 0.8, "over": total > limit}
+
+
+def cleanup_photos(target_bytes: Optional[int] = None, keep_likes: int = 3,
+                   dry_run: bool = False) -> dict:
+    """용량이 넘으면 오래된 사진부터 정리한다.
+
+    좋아요가 keep_likes개 이상이거나 관리자가 고정(pinned)한 사진은 지우지 않는다.
+    반환: {deleted, freed_bytes, skipped, total_after, target_bytes}
+    """
+    db = get_db()
+    stats = photo_storage_stats()
+    target = int(target_bytes if target_bytes is not None else stats["limit_bytes"] * 0.85)
+    total = stats["total_bytes"]
+    freed, deleted, skipped = 0, 0, 0
+    if total <= target:
+        return {"deleted": 0, "freed_bytes": 0, "skipped": 0, "total_after": total,
+                "target_bytes": target}
+    docs = db.photos.find({}, {"data": 1, "size_bytes": 1, "likes": 1, "pinned": 1, "created_at": 1})
+    docs = docs.sort("created_at", ASCENDING)
+    for doc in docs:
+        if total - freed <= target:
+            break
+        if doc.get("pinned") or len(doc.get("likes") or []) >= keep_likes:
+            skipped += 1
+            continue
+        size = _photo_size(doc)
+        if not dry_run:
+            db.photos.delete_one({"_id": doc["_id"]})
+        freed += size
+        deleted += 1
+    if not dry_run and deleted:
+        try:
+            _photo_bytes_cached.clear()
+        except Exception:
+            pass
+    return {"deleted": deleted, "freed_bytes": freed, "skipped": skipped,
+            "total_after": total - freed, "target_bytes": target}
 
 
 # ============================================================
@@ -1056,6 +1396,184 @@ def perfect_month_attendance(user_id) -> bool:
 
 
 # ============================================================
+# 일반 투표 (polls)
+# ============================================================
+SYSTEM_USER = {"id": "system", "nickname": "SJ Active 운영진", "department": "운영"}
+
+
+def _poll_voter_hash(user_id) -> str:
+    """익명 투표에서도 1인 1표를 지키기 위한 식별자(원래 user_id는 저장하지 않는다)."""
+    return hashlib.sha256(f"poll:{user_id}".encode("utf-8")).hexdigest()
+
+
+def _clean_options(options) -> list:
+    out = []
+    for raw in options or []:
+        text = str(raw or "").strip()
+        if text and text not in out:
+            out.append(text[:40])
+    return out[:10]
+
+
+def create_poll(user: dict, title, options, multiple: bool = False, anonymous: bool = True,
+                closes_at=None, description: str = "", share_chat: bool = True):
+    """일반 투표 생성. closes_at은 KST naive datetime(없으면 마감 없음)."""
+    title = (title or "").strip()
+    if not title:
+        return False, "투표 제목을 입력해주세요.", None
+    opts = _clean_options(options)
+    if len(opts) < 2:
+        return False, "선택지를 2개 이상 입력해주세요.", None
+    if closes_at is not None and closes_at <= _now():
+        return False, "마감 시각은 현재보다 나중이어야 해요.", None
+    doc = {
+        "title": title[:80], "description": (description or "").strip()[:300],
+        "options": opts, "counts": [0 for _ in opts],
+        "multiple": bool(multiple), "anonymous": bool(anonymous),
+        "closes_at": closes_at, "closed": False, "closed_at": None,
+        "voters": [], "vote_records": [],
+        "created_by": user["id"], "created_by_name": user["nickname"], "created_at": _now(),
+    }
+    res = get_db().polls.insert_one(doc)
+    pid = str(res.inserted_id)
+    if share_chat:
+        deadline = closes_at.strftime("%m/%d %H:%M") if closes_at else "마감 없음"
+        send_message("번개모집톡", user,
+                     f"🗳️ 새 투표 — {doc['title']}\n· 선택지 {len(opts)}개 · "
+                     f"{'복수 선택' if multiple else '택 1'} · 마감 {deadline}",
+                     kind="poll", ref_id=pid, award=False)
+    return True, "투표를 만들었어요.", pid
+
+
+def get_poll(poll_id):
+    oid = _oid(poll_id)
+    return get_db().polls.find_one({"_id": oid}) if oid else None
+
+
+def list_polls(include_closed: bool = True, limit: int = 30) -> list:
+    auto_close_polls()
+    q = {} if include_closed else {"closed": False}
+    docs = list(get_db().polls.find(q).sort("created_at", DESCENDING).limit(limit))
+    docs.sort(key=lambda d: (bool(d.get("closed")), -d["created_at"].timestamp()))
+    return docs
+
+
+def poll_closed(poll: dict) -> bool:
+    if poll.get("closed"):
+        return True
+    closes = poll.get("closes_at")
+    return bool(closes and closes <= _now())
+
+
+def poll_voted(poll: dict, user_id) -> bool:
+    return _poll_voter_hash(user_id) in (poll.get("voters") or [])
+
+
+def vote_poll(poll_id, user: dict, choices):
+    """1인 1표(복수 선택이면 1회에 여러 개). 익명이어도 voters 해시로 중복을 막는다."""
+    poll = get_poll(poll_id)
+    if not poll:
+        return False, "투표를 찾을 수 없어요."
+    if poll_closed(poll):
+        auto_close_polls()
+        return False, "마감된 투표예요."
+    options = poll.get("options") or []
+    picks = [str(c) for c in (choices or []) if str(c) in options]
+    picks = list(dict.fromkeys(picks))
+    if not picks:
+        return False, "선택지를 골라주세요."
+    if not poll.get("multiple") and len(picks) != 1:
+        return False, "이 투표는 하나만 선택할 수 있어요."
+    vh = _poll_voter_hash(user["id"])
+    inc = {f"counts.{options.index(p)}": 1 for p in picks}
+    res = get_db().polls.update_one(
+        {"_id": poll["_id"], "closed": False, "voters": {"$ne": vh}},
+        {"$addToSet": {"voters": vh}, "$inc": inc},
+    )
+    if not res.modified_count:
+        return False, "이미 투표했어요."
+    if not poll.get("anonymous"):
+        get_db().polls.update_one({"_id": poll["_id"]}, {"$push": {"vote_records": {
+            "user_id": user["id"], "nickname": user["nickname"],
+            "choices": [options.index(p) for p in picks], "created_at": _now(),
+        }}})
+    return True, "투표했어요! " + ("(익명)" if poll.get("anonymous") else "")
+
+
+def poll_results(poll: dict) -> dict:
+    options = poll.get("options") or []
+    counts = list(poll.get("counts") or [])
+    counts += [0] * (len(options) - len(counts))
+    total = sum(counts)
+    voters = len(poll.get("voters") or [])
+    rows = []
+    for i, text in enumerate(options):
+        c = counts[i] if i < len(counts) else 0
+        rows.append({"text": text, "count": c,
+                     "pct": (c / voters * 100) if voters else 0.0})
+    return {"rows": rows, "total_votes": total, "voters": voters,
+            "closed": poll_closed(poll)}
+
+
+def poll_non_voters(poll: dict) -> list:
+    """아직 투표하지 않은 회원 명단(익명 투표에서도 누가 안 했는지는 알 수 있다)."""
+    voters = set(poll.get("voters") or [])
+    out = []
+    for u in list_users():
+        if _poll_voter_hash(str(u["_id"])) not in voters:
+            out.append({"nickname": u["nickname"], "department": u.get("department", "기타")})
+    return out
+
+
+def _announce_poll_closed(poll: dict) -> None:
+    result = poll_results(poll)
+    lines = [f"🗳️ 투표 마감 — {poll.get('title','')}"]
+    for row in result["rows"]:
+        lines.append(f"· {row['text']} {row['count']}표")
+    lines.append(f"참여 {result['voters']}명")
+    send_message("번개모집톡", SYSTEM_USER, "\n".join(lines),
+                 kind="poll", ref_id=str(poll.get("_id", "")), award=False)
+
+
+def auto_close_polls() -> int:
+    """마감 시각이 지난 투표를 닫고 번개모집톡에 결과를 남긴다(동시접속에도 한 번만)."""
+    now = _now()
+    closed = 0
+    for poll in get_db().polls.find({"closed": False, "closes_at": {"$ne": None, "$lte": now}}):
+        res = get_db().polls.update_one({"_id": poll["_id"], "closed": False},
+                                        {"$set": {"closed": True, "closed_at": now}})
+        if res.modified_count:
+            _announce_poll_closed(poll)
+            closed += 1
+    return closed
+
+
+def close_poll(poll_id, user: dict):
+    poll = get_poll(poll_id)
+    if not poll:
+        return False, "투표를 찾을 수 없어요."
+    if poll["created_by"] != user["id"] and not user.get("is_admin"):
+        return False, "만든 사람 또는 관리자만 마감할 수 있어요."
+    if poll.get("closed"):
+        return False, "이미 마감된 투표예요."
+    res = get_db().polls.update_one({"_id": poll["_id"], "closed": False},
+                                    {"$set": {"closed": True, "closed_at": _now()}})
+    if res.modified_count:
+        _announce_poll_closed(poll)
+    return True, "투표를 마감했어요."
+
+
+def delete_poll(poll_id, user: dict):
+    poll = get_poll(poll_id)
+    if not poll:
+        return False, "투표를 찾을 수 없어요."
+    if poll["created_by"] != user["id"] and not user.get("is_admin"):
+        return False, "만든 사람 또는 관리자만 삭제할 수 있어요."
+    get_db().polls.delete_one({"_id": poll["_id"]})
+    return True, "투표를 삭제했어요."
+
+
+# ============================================================
 # 톡방
 # ============================================================
 def send_message(room, user: dict, text, kind="text", ref_id="", award=True):
@@ -1070,12 +1588,7 @@ def send_message(room, user: dict, text, kind="text", ref_id="", award=True):
     }
     res = get_db().messages.insert_one(doc)
     if award:
-        today = logic.today_kst()
-        count_today = get_db().exp_log.count_documents(
-            {"user_id": user["id"], "kind": "chat", "created_at": {"$gte": datetime.fromisoformat(today + "T00:00:00")}}
-        )
-        if count_today < 10:
-            add_exp(user["id"], 2, 1, kind="chat", dedupe=f"chat:{res.inserted_id}")
+        _add_exp_capped(user["id"], 2, 1, kind="chat", dedupe=f"chat:{res.inserted_id}")
     return True, ""
 
 
@@ -1119,8 +1632,9 @@ def add_bamboo(user: dict, text: str):
         "text": text[:1000], "likes": [], "comments": [], "created_at": _now(),
     }
     res = get_db().bamboo.insert_one(doc)
-    add_exp(user["id"], 10, 5, kind="bamboo", dedupe=f"bamboo:{res.inserted_id}")
-    return True, "대나무숲에 익명으로 남겼어요. +10 EXP"
+    awarded, _lv = _add_exp_capped(user["id"], 10, 5, kind="bamboo", dedupe=f"bamboo:{res.inserted_id}")
+    return True, ("대나무숲에 남겼어요. +10 EXP" if awarded
+                  else "대나무숲에 남겼어요. (오늘 대나무숲 EXP 한도 도달)")
 
 
 def list_bamboo(limit: int = 50) -> list:
@@ -1147,13 +1661,14 @@ def add_bamboo_comment(bamboo_id, user: dict, text: str, anonymous: bool = True)
         return False, "댓글을 입력해주세요."
     oid = _oid(bamboo_id)
     name = _anon_alias(user["id"], logic.today_kst()) if anonymous else user["nickname"]
-    comment = {"user_id": user["id"], "nickname": name, "text": text[:300], "created_at": _now()}
+    comment = {"_id": ObjectId(), "user_id": user["id"], "nickname": name, "text": text[:300],
+               "created_at": _now()}
     res = get_db().bamboo.update_one({"_id": oid}, {"$push": {"comments": comment}})
     if not res.modified_count:
         return False, "글을 찾을 수 없어요."
-    add_exp(user["id"], 5, 2, kind="comment",
-            dedupe=f"bcomment:{oid}:{user['id']}:{int(_now().timestamp())}")
-    return True, "댓글을 남겼어요."
+    awarded, _lv = _add_exp_capped(user["id"], 5, 2, kind="comment",
+                                   dedupe=f"bcomment:{comment['_id']}")
+    return True, ("댓글을 남겼어요. +5 EXP" if awarded else "댓글을 남겼어요. (오늘 댓글 EXP 한도 도달)")
 
 
 def delete_bamboo(bamboo_id, user: dict):

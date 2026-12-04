@@ -150,17 +150,20 @@ def render(user: dict):
                f"· 이번 달 {summary['run_count_month']}회 기록 · 멤버 {summary['members']}명 (접속 {summary['active']}명)")
     st.write("")
 
-    # ---- 개인 레이스 트랙 ----
-    ui.md(ui.section("🏇 이번 달 개인 레이스", "부서 대항 대신 개인 누적 거리 순위 · 1위가 결승선",
-                     right='<span class="sj-chip volt">TOP 10</span>'))
-    ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), uid)}</div>')
+    # ---- 개인 레이스 트랙 (관리자 설정으로 숨길 수 있어요) ----
+    feats = db.get_features()
+    if feats.get("race", True):
+        ui.md(ui.section("🏇 이번 달 개인 레이스", "부서 대항 대신 개인 누적 거리 순위 · 1위가 결승선",
+                         right='<span class="sj-chip volt">TOP 10</span>'))
+        ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), uid)}</div>')
 
     # ---- 오늘의 미션 ----
     ui.md(ui.section("🎰 오늘의 랜덤 미션", "하루 1회 · 완료하면 +60 EXP / +30P"))
     _mission_block(user)
 
     # ---- 라이벌 ----
-    _rival_block(user)
+    if feats.get("rival", True):
+        _rival_block(user)
 
     # ---- 주간 MVP ----
     mvp = summary.get("mvp")

@@ -9,7 +9,7 @@ import datetime as dt
 import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
-from utils import db, logic, ui
+from utils import db, logic, session, ui
 from utils.constants import DEPARTMENTS, SECURITY_QUESTIONS
 from utils.flash import flash, show_flashes
 
@@ -26,6 +26,7 @@ def _boot():
 
 
 def _auth_screen():
+    show_flashes()
     ui.md("""
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
@@ -49,14 +50,24 @@ def _auth_screen():
             password = st.text_input("비밀번호", type="password")
             submitted = st.form_submit_button("로그인", type="primary", use_container_width=True)
         if submitted:
-            user = db.authenticate(username, password)
-            if user:
-                st.session_state["user"] = db.get_user_row(user)
-                st.session_state["page"] = "home"
-                st.session_state["badge_checked_at"] = 0
-                st.rerun()
+            locked = db.locked_minutes("login", username)
+            if locked:
+                st.error(f"로그인 시도가 너무 많아요. 약 {locked}분 후 다시 시도해주세요.")
             else:
-                st.error("아이디 또는 비밀번호가 일치하지 않아요.")
+                user = db.authenticate(username, password)
+                if user:
+                    row = db.get_user_row(user)
+                    st.session_state["user"] = row
+                    st.session_state["page"] = "home"
+                    st.session_state["badge_checked_at"] = 0
+                    session.start(row)  # 쿠키 세션 발급(새로고침해도 로그인 유지)
+                    st.rerun()
+                else:
+                    left = db.locked_minutes("login", username)
+                    if left:
+                        st.error(f"로그인에 5번 실패해 {left}분 동안 잠겼어요. 잠시 후 다시 시도해주세요.")
+                    else:
+                        st.error("아이디 또는 비밀번호가 일치하지 않아요.")
 
     with tab_signup:
         st.caption("동호회 운영진에게 받은 초대코드가 필요해요.")
@@ -87,8 +98,10 @@ def _auth_screen():
                 if ok:
                     user = db.authenticate(su_username, su_pw)
                     if user:
-                        st.session_state["user"] = db.get_user_row(user)
+                        row = db.get_user_row(user)
+                        st.session_state["user"] = row
                         st.session_state["page"] = "home"
+                        session.start(row)
                         flash(f"{su_nickname}님, SJ Active에 오신 걸 환영해요! 🏃")
                         st.rerun()
                 else:
@@ -113,6 +126,7 @@ def _auth_screen():
                 else:
                     ok, msg = db.reset_password_with_security(f_username, answer, npw)
                     if ok:
+                        session.clear()
                         st.success(msg)
                     else:
                         st.error(msg)
@@ -187,11 +201,19 @@ def main():
         st.code(str(exc))
         st.stop()
 
-    if "user" not in st.session_state:
+    if not st.session_state.get("user"):
+        # 쿠키 세션이 있으면 자동 로그인(새로고침·모바일 탭 전환 대응)
+        if not session.restore():
+            _auth_screen()
+            return
+
+    fresh = db.get_user_by_id(st.session_state["user"]["id"])
+    if not fresh:
+        # 탈퇴·삭제된 계정이면 세션도 정리
+        session.end()
         _auth_screen()
         return
-
-    user = db.refresh_user_session(st.session_state["user"])
+    user = db.get_user_row(fresh)
     st.session_state["user"] = user
     db.touch_presence(user)
 

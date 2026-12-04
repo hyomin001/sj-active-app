@@ -324,7 +324,8 @@ def test_stats_and_level_ranking():
 
 def test_challenge_and_club_summary():
     user = make_user()
-    add_run(user, 20.0)
+    # 20km를 1시간 40분(6000초) = 5:00/km 현실적인 기록
+    add_run(user, 20.0, h=1, m=40, s=0)
     db.set_challenge(500)
     ch = db.get_challenge()
     assert ch["target_km"] == 500

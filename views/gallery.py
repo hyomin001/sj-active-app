@@ -58,6 +58,13 @@ def _photo_card(p: dict, user: dict):
             if st.button(f"💬 {len(comments)}", key=f"cmt_toggle_{pid}", use_container_width=True):
                 st.session_state[f"show_cmt_{pid}"] = not st.session_state.get(f"show_cmt_{pid}", False)
                 st.rerun()
+        if user.get("is_admin"):
+            pinned = bool(p.get("pinned"))
+            if st.button(("📌 고정 해제" if pinned else "📌 사진 고정"), key=f"pin_{pid}",
+                         use_container_width=True):
+                ok, msg = db.set_photo_pinned(pid, user, not pinned)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
 
         if st.session_state.get(f"show_cmt_{pid}"):
             for c in comments:
@@ -90,7 +97,7 @@ def render(user: dict):
 
     with st.expander("📸 사진 올리기", expanded=False):
         _upload_form(user)
-        st.caption("업로드 시 최대 1600px로 줄이고 JPEG로 압축해 용량을 아껴요.")
+        st.caption("업로드 시 최대 1080px로 줄이고 JPEG 품질 75로 압축해 용량을 아껴요.")
 
     all_photos = db.list_photos(limit=300)
     c1, c2, c3 = st.columns(3)

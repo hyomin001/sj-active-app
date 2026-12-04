@@ -2,7 +2,7 @@
 """마이페이지: 프로필 카드, 성장 그래프, 뱃지 요약, 계정 설정."""
 import streamlit as st
 
-from utils import card, db, logic, ui
+from utils import card, db, logic, session, ui
 from utils.constants import BADGES, DEPARTMENTS, EXP_RULES, SECURITY_QUESTIONS
 from utils.flash import flash
 
@@ -38,7 +38,12 @@ def _settings(user: dict):
                     flash("새 비밀번호가 서로 달라요.", "error")
                 else:
                     ok, msg = db.change_password(user["id"], cur, new)
-                    flash(msg, "success" if ok else "error")
+                    if ok:
+                        # 비밀번호 변경 → 저장된 모든 로그인 세션과 쿠키를 폐기하고 다시 로그인
+                        session.end_all(user["id"])
+                        flash(msg, "success")
+                    else:
+                        flash(msg, "error")
                 st.rerun()
 
     with st.expander("❓ 비밀번호 찾기 보안 질문"):
@@ -52,8 +57,8 @@ def _settings(user: dict):
 
     with st.expander("🚪 로그아웃 · 탈퇴"):
         if st.button("로그아웃", use_container_width=True):
-            st.session_state.pop("user", None)
-            st.session_state["page"] = "home"
+            flash("로그아웃했어요. 다음에 또 만나요! 👋")
+            session.end()
             st.rerun()
         st.caption("탈퇴하면 기록·사진·톡방 메시지가 모두 삭제됩니다. 되돌릴 수 없어요.")
         with st.form("delete_form"):
@@ -66,8 +71,7 @@ def _settings(user: dict):
                 else:
                     ok, msg = db.delete_own_account(user["id"], pw)
                     if ok:
-                        st.session_state.pop("user", None)
-                        st.session_state["page"] = "home"
+                        session.end()
                         flash(msg, "success")
                         st.rerun()
                     flash(msg, "error")

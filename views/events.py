@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""일정(정모/번개) · 다중 투표 · 참석자 명단."""
+"""일정(정모/번개) · 다중 투표 · 참석자 명단 + 일반 투표(익명·복수 선택·마감)."""
 import datetime as dt
 
 import streamlit as st
@@ -110,71 +110,183 @@ def _tally_html(ev: dict, tally: dict) -> str:
     return "".join(rows) + names_html
 
 
-def _event_block(ev: dict, user: dict):
+def _vote_area(ev: dict, user: dict, eid: str):
+    """일정 상세 안쪽: 명단 + 투표 폼 + 참석 체크/삭제 버튼."""
+    tally = db.event_tally(eid)
+    mine = db.get_my_vote(eid, user["id"])
+    ui.md(_tally_html(ev, tally))
+    ui.md('<div class="sj-divider"></div>')
+    with st.form(f"vote_{eid}"):
+        date_opts = ev.get("date_options") or []
+        course_opts = ev.get("course_options") or []
+        after_opts = ev.get("afterparty_options") or []
+        picks = {}
+        if date_opts:
+            labels = {f"{o[5:7]}/{o[8:10]} ({['월','화','수','목','금','토','일'][logic.parse_date(o).weekday()]})": o
+                      for o in date_opts}
+            current = [k for k, v in labels.items() if v in (mine or {}).get("picks", {}).get("date_options", [])]
+            sel = st.multiselect("가능한 날짜", list(labels.keys()), default=current)
+            picks["date_options"] = [labels[s] for s in sel]
+        if course_opts:
+            current = (mine or {}).get("picks", {}).get("course_options", [])
+            sel = st.multiselect("원하는 코스", course_opts,
+                                 default=[c for c in course_opts if c in current])
+            picks["course_options"] = sel
+        if after_opts:
+            current = (mine or {}).get("picks", {}).get("afterparty_options", [])
+            sel = st.multiselect("뒤풀이 메뉴", after_opts,
+                                 default=[a for a in after_opts if a in current])
+            picks["afterparty_options"] = sel
+        current_rsvp = (mine or {}).get("rsvp", "참석")
+        rsvp = st.radio("참석 여부", RSVP_OPTIONS, index=RSVP_OPTIONS.index(current_rsvp),
+                        horizontal=True)
+        if st.form_submit_button("투표 저장 (+20 EXP)", type="primary", use_container_width=True):
+            ok, msg = db.cast_vote(eid, user, picks, rsvp)
+            flash(msg, "success" if ok else "error")
+            st.rerun()
+
+    c1, c2 = st.columns(2)
+    with c1:
+        if ev["date"] <= logic.today_kst():
+            if st.button("✅ 참석 완료 체크 (+30 EXP)", key=f"att_{eid}", use_container_width=True):
+                ok, msg = db.check_event_attendance(eid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+    with c2:
+        if ev["created_by"] == user["id"] or user.get("is_admin"):
+            if st.button("🗑 일정 삭제", key=f"delev_{eid}", use_container_width=True):
+                ok, msg = db.delete_event(eid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+
+def _event_block(ev: dict, user: dict, in_past: bool = False):
     eid = str(ev["_id"])
     tally = db.event_tally(eid)
     mine = db.get_my_vote(eid, user["id"])
     ui.md(ui.event_card(ev, mine, tally, 0))
     if ev.get("description"):
         st.caption(ev["description"])
-    with st.expander("🗳️ 투표 · 참석자 명단", expanded=ev["date"] >= logic.today_kst()):
-        ui.md(_tally_html(ev, tally))
+    if in_past:
+        # 지난 모임은 이미 expander 안이므로 여기서 또 expander를 열지 않는다(중첩 금지)
         ui.md('<div class="sj-divider"></div>')
-        with st.form(f"vote_{eid}"):
-            date_opts = ev.get("date_options") or []
-            course_opts = ev.get("course_options") or []
-            after_opts = ev.get("afterparty_options") or []
-            picks = {}
-            if date_opts:
-                labels = {f"{o[5:7]}/{o[8:10]} ({['월','화','수','목','금','토','일'][logic.parse_date(o).weekday()]})": o
-                          for o in date_opts}
-                current = [k for k, v in labels.items() if v in (mine or {}).get("picks", {}).get("date_options", [])]
-                sel = st.multiselect("가능한 날짜", list(labels.keys()), default=current)
-                picks["date_options"] = [labels[s] for s in sel]
-            if course_opts:
-                current = (mine or {}).get("picks", {}).get("course_options", [])
-                sel = st.multiselect("원하는 코스", course_opts,
-                                     default=[c for c in course_opts if c in current])
-                picks["course_options"] = sel
-            if after_opts:
-                current = (mine or {}).get("picks", {}).get("afterparty_options", [])
-                sel = st.multiselect("뒤풀이 메뉴", after_opts,
-                                     default=[a for a in after_opts if a in current])
-                picks["afterparty_options"] = sel
-            current_rsvp = (mine or {}).get("rsvp", "참석")
-            rsvp = st.radio("참석 여부", RSVP_OPTIONS, index=RSVP_OPTIONS.index(current_rsvp),
-                            horizontal=True)
-            if st.form_submit_button("투표 저장 (+20 EXP)", type="primary", use_container_width=True):
-                ok, msg = db.cast_vote(eid, user, picks, rsvp)
-                flash(msg, "success" if ok else "error")
-                st.rerun()
+        _vote_area(ev, user, eid)
+    else:
+        with st.expander("🗳️ 투표 · 참석자 명단", expanded=ev["date"] >= logic.today_kst()):
+            _vote_area(ev, user, eid)
 
+
+# ---------------------------------------------------------------- 일반 투표
+def _poll_create_form(user: dict):
+    today = logic.now_kst().date()
+    with st.form("poll_form", clear_on_submit=True):
+        title = st.text_input("투표 제목", placeholder="예: 12월 정기런 뒤풀이 메뉴")
+        options_text = st.text_area("선택지 (한 줄에 하나, 2~10개)", height=110,
+                                    placeholder="삼겹살\n치킨\n소바")
         c1, c2 = st.columns(2)
         with c1:
-            if ev["date"] <= logic.today_kst():
-                if st.button("✅ 참석 완료 체크 (+30 EXP)", key=f"att_{eid}", use_container_width=True):
-                    ok, msg = db.check_event_attendance(eid, user)
-                    flash(msg, "success" if ok else "error")
-                    st.rerun()
+            multiple = st.checkbox("복수 선택 허용", value=False,
+                                   help="끄면 한 사람이 하나만 고를 수 있어요.")
         with c2:
-            if ev["created_by"] == user["id"] or user.get("is_admin"):
-                if st.button("🗑 일정 삭제", key=f"delev_{eid}", use_container_width=True):
-                    ok, msg = db.delete_event(eid, user)
+            anonymous = st.checkbox("익명 투표", value=True,
+                                    help="누가 무엇을 골랐는지는 저장·표시하지 않아요(1인 1표는 유지).")
+        c3, c4 = st.columns(2)
+        with c3:
+            deadline_date = st.date_input("마감 날짜", value=today + dt.timedelta(days=3),
+                                          format="YYYY-MM-DD")
+        with c4:
+            deadline_time = st.time_input("마감 시각", value=dt.time(21, 0), step=300)
+        no_deadline = st.checkbox("마감 없음 (수동으로 닫을 때까지)", value=False)
+        share = st.checkbox("번개모집톡에 자동 공지", value=True)
+        submitted = st.form_submit_button("🗳️ 투표 만들기", type="primary", use_container_width=True)
+    if not submitted:
+        return
+    options = [line.strip() for line in (options_text or "").splitlines() if line.strip()]
+    closes_at = None if no_deadline else dt.datetime.combine(deadline_date, deadline_time)
+    ok, msg, _pid = db.create_poll(user, title, options, multiple=multiple, anonymous=anonymous,
+                                   closes_at=closes_at, share_chat=share)
+    flash(msg, "success" if ok else "error")
+    if ok:
+        st.rerun()
+
+
+def _poll_block(p: dict, user: dict):
+    pid = str(p["_id"])
+    res = db.poll_results(p)
+    closed = res["closed"]
+    voted = db.poll_voted(p, user["id"])
+    deadline = p.get("closes_at").strftime("%m/%d %H:%M") if p.get("closes_at") else "마감 없음"
+    meta = (f"{'익명' if p.get('anonymous') else '실명'} · "
+            f"{'복수 선택' if p.get('multiple') else '택 1'} · 마감 {deadline}")
+    status_chip = ('<span class="sj-chip coral">마감</span>' if closed
+                   else '<span class="sj-chip volt">진행 중</span>')
+    ui.md(f"""
+<div class="sj-card">
+  <div class="sj-row">{status_chip}<span class="sj-muted" style="font-size:11px">{ui.esc(meta)}</span></div>
+  <div style="font-weight:900;font-size:16px;margin-top:8px">{ui.esc(p.get('title',''))}</div>
+  <div class="sj-muted" style="font-size:11.5px;margin-top:4px">만든 사람 {ui.esc(p.get('created_by_name',''))} · 참여 {res['voters']}명</div>
+</div>""")
+    if p.get("description"):
+        st.caption(p["description"])
+    for row in res["rows"]:
+        ui.md(ui.progress(row["pct"] / 100.0, f"{row['text']} · {row['count']}표", f"{row['pct']:.0f}%"))
+    if not p.get("anonymous") and p.get("vote_records"):
+        names = []
+        for rec in p["vote_records"][-30:]:
+            picked = ", ".join(p["options"][i] for i in rec.get("choices", []) if i < len(p["options"]))
+            names.append(f"{rec.get('nickname','?')}({picked})")
+        st.caption("누가 골랐나 · " + " · ".join(names))
+
+    if closed:
+        st.caption("마감된 투표예요. 결과만 볼 수 있어요.")
+    elif voted:
+        st.caption("✅ 투표 완료 — 1인 1표로 한 번만 참여할 수 있어요.")
+    else:
+        with st.form(f"poll_vote_{pid}"):
+            if p.get("multiple"):
+                picks = st.multiselect("선택 (여러 개 가능)", p.get("options") or [])
+            else:
+                picks = [st.selectbox("선택", p.get("options") or [], index=None,
+                                      placeholder="선택지를 골라주세요")]
+            if st.form_submit_button("투표하기", type="primary", use_container_width=True):
+                ok, msg = db.vote_poll(pid, user, [x for x in picks if x])
+                flash(msg, "success" if ok else "error")
+                if ok:
+                    st.rerun()
+
+    if p["created_by"] == user["id"] or user.get("is_admin"):
+        with st.expander("🛠 투표 관리 · 미투표자 명단"):
+            non = db.poll_non_voters(p)
+            if non:
+                ui.md(f'<div class="sj-muted" style="font-size:12px">아직 투표하지 않은 회원 {len(non)}명</div>')
+                ui.md(" ".join(f'<span class="sj-chip">{ui.esc(n["nickname"])}</span>' for n in non))
+            else:
+                st.caption("모든 회원이 투표했어요. 🎉")
+            st.caption("익명 투표는 누가 무엇을 골랐는지 저장하지 않지만, 누가 참여하지 않았는지는 확인할 수 있어요.")
+            c1, c2 = st.columns(2)
+            with c1:
+                if not closed:
+                    if st.button("🔒 지금 마감", key=f"close_poll_{pid}", use_container_width=True):
+                        ok, msg = db.close_poll(pid, user)
+                        flash(msg, "success" if ok else "error")
+                        st.rerun()
+            with c2:
+                if st.button("🗑 투표 삭제", key=f"del_poll_{pid}", use_container_width=True):
+                    st.session_state[f"confirm_del_poll_{pid}"] = True
+            if st.session_state.get(f"confirm_del_poll_{pid}"):
+                st.error("정말 삭제할까요? 투표 결과도 함께 사라져요.")
+                if st.button("삭제 확정", key=f"del_poll_ok_{pid}", type="primary"):
+                    ok, msg = db.delete_poll(pid, user)
+                    st.session_state.pop(f"confirm_del_poll_{pid}", None)
                     flash(msg, "success" if ok else "error")
                     st.rerun()
 
 
-def render(user: dict):
+def _events_section(user: dict):
     events = db.list_events()
     today = logic.today_kst()
     upcoming = [e for e in events if e["date"] >= today]
     past = [e for e in events if e["date"] < today]
-
-    ui.md(ui.hero("MEET UP", "일정 & 투표", "정모·번개를 만들고, 날짜·코스·뒤풀이를 한 번에 투표",
-                        right=f'<span class="sj-chip volt">예정 {len(upcoming)}건</span>'))
-
-    with st.expander("➕ 새 일정 만들기", expanded=not upcoming):
-        _create_form(user)
 
     if not upcoming:
         ui.md(ui.empty("📅", "예정된 모임이 없어요. 번개 러닝을 제안해보세요!"))
@@ -184,5 +296,36 @@ def render(user: dict):
     if past:
         ui.md(ui.section("지난 모임", f"{len(past)}건"))
         for ev in past[:10]:
-            with st.expander(f'{ev["date"][5:]} · {ev["type"]} · {ev["title"]}'):
-                _event_block(ev, user)
+            with st.container(border=True):
+                ui.md(f'<div class="sj-row"><span class="sj-chip">{ev["date"][5:]}</span>'
+                      f'<span class="sj-muted" style="font-size:11px">{ui.esc(ev["type"])}</span></div>')
+                _event_block(ev, user, in_past=True)
+
+
+def _polls_section(user: dict):
+    ui.md(ui.section("🗳️ 일반 투표", "택 1 · 복수 선택 · 익명 · 마감 시각"))
+    with st.expander("➕ 새 투표 만들기"):
+        _poll_create_form(user)
+    polls = db.list_polls(include_closed=True, limit=30)
+    if not polls:
+        ui.md(ui.empty("🗳️", "아직 투표가 없어요. 첫 투표를 만들어보세요!"))
+        return
+    for p in polls:
+        _poll_block(p, user)
+        st.write("")
+
+
+def render(user: dict):
+    upcoming_count = len(db.list_events(include_past=False))
+    open_polls = len([p for p in db.list_polls(include_closed=False, limit=50)])
+    ui.md(ui.hero("MEET UP", "일정 & 투표", "정모·번개를 만들고, 날짜·코스·뒤풀이를 한 번에 투표",
+                  right=(f'<span class="sj-chip volt">예정 {upcoming_count}건</span> '
+                         f'<span class="sj-chip cyan">투표 {open_polls}개</span>')))
+
+    tab_event, tab_poll = st.tabs(["📅 일정", "🗳️ 일반 투표"])
+    with tab_event:
+        with st.expander("➕ 새 일정 만들기", expanded=upcoming_count == 0):
+            _create_form(user)
+        _events_section(user)
+    with tab_poll:
+        _polls_section(user)

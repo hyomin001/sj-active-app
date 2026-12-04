@@ -161,27 +161,40 @@ def render(user: dict):
         ("연속 기록", f'{streak}<span style="font-size:12px"> 일</span>', f'최장 {logic.fmt_km(totals["longest_km"])}km'),
     ], cols=3))
 
-    tab_log, tab_rank, tab_mine, tab_heat = st.tabs(["➕ 기록", "🏆 랭킹", "🃏 내 기록 · 카드", "🔥 히트맵"])
+    feats = db.get_features()
+    labels = ["➕ 기록"]
+    if feats.get("ranking", True):
+        labels.append("🏆 랭킹")
+    labels += ["🃏 내 기록 · 카드", "🔥 히트맵"]
+    tabs = st.tabs(labels)
+    tab_log = tabs[0]
+    idx = 1
+    tab_rank = None
+    if feats.get("ranking", True):
+        tab_rank = tabs[idx]
+        idx += 1
+    tab_mine, tab_heat = tabs[idx], tabs[idx + 1]
     with tab_log:
         ui.md(ui.section("오늘의 러닝", "거리·시간을 넣으면 페이스는 자동 계산"))
         _record_form(user)
 
-    with tab_rank:
-        sub1, sub2, sub3, sub4, sub5, sub6 = st.tabs(
-            ["이번 달 거리", "전체 거리", "이번 달 횟수", "전체 횟수", "최고 페이스", "레벨 · 포인트"])
-        with sub1:
-            _rank_block(db.ranking_month_distance(), "km", uid)
-        with sub2:
-            _rank_block(db.ranking_total_distance(), "km", uid)
-        with sub3:
-            _rank_block(db.ranking_month_count(), "runs", uid, suffix="회")
-        with sub4:
-            _rank_block(db.ranking_total_count(), "runs", uid, suffix="회")
-        with sub5:
-            st.caption("3km 이상 기록의 최고 페이스 기준이에요.")
-            _rank_block(db.ranking_best_pace(), "pace_sec", uid, pace=True)
-        with sub6:
-            _rank_block(db.ranking_levels(), "level", uid, level=True)
+    if tab_rank is not None:
+        with tab_rank:
+            sub1, sub2, sub3, sub4, sub5, sub6 = st.tabs(
+                ["이번 달 거리", "전체 거리", "이번 달 횟수", "전체 횟수", "최고 페이스", "레벨 · 포인트"])
+            with sub1:
+                _rank_block(db.ranking_month_distance(), "km", uid)
+            with sub2:
+                _rank_block(db.ranking_total_distance(), "km", uid)
+            with sub3:
+                _rank_block(db.ranking_month_count(), "runs", uid, suffix="회")
+            with sub4:
+                _rank_block(db.ranking_total_count(), "runs", uid, suffix="회")
+            with sub5:
+                st.caption("3km 이상 기록의 최고 페이스 기준이에요.")
+                _rank_block(db.ranking_best_pace(), "pace_sec", uid, pace=True)
+            with sub6:
+                _rank_block(db.ranking_levels(), "level", uid, level=True)
 
     with tab_mine:
         ui.md(ui.section("인스타 스토리 카드", "1080x1920 PNG로 바로 저장"))
