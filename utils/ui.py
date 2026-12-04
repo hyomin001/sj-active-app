@@ -151,7 +151,7 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
   .sj-brand{ min-width: 0; }
   .sj-logo{ font-size: 13.5px; letter-spacing: .12em; }
   .sj-sub{ font-size: 9.5px; }
-  .sj-userchip{ padding: 4px 9px 4px 6px; font-size: 11px; }
+  .sj-userchip{ padding: 4px 9px 4px 6px; font-size: 11px; flex-wrap: wrap; justify-content: flex-end; }
   .sj-hero{ padding: 15px; border-radius: 20px; margin-bottom: 11px; }
   .sj-hero .sj-row{ flex-wrap: wrap; }
   .sj-h1{ font-size: 21px; margin: 4px 0 2px; }
@@ -205,6 +205,10 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
 .sj-chip.cyan{ background:rgba(56,225,255,.12); color:var(--cyan); border-color:rgba(56,225,255,.3); }
 .sj-chip.gold{ background:rgba(255,201,58,.13); color:var(--gold); border-color:rgba(255,201,58,.32); }
 .sj-chip.coral{ background:rgba(255,107,107,.12); color:var(--coral); border-color:rgba(255,107,107,.3); }
+/* 눈에 띄는 알림 배지(라이벌 신청 도착) */
+.sj-alert{ background:rgba(255,107,107,.22) !important; border-color:rgba(255,107,107,.75) !important;
+  color:#FFE1E1 !important; font-weight:900 !important; animation: sjAlert 1.8s ease-in-out infinite; }
+@keyframes sjAlert{ 0%,100%{ box-shadow:0 0 0 0 rgba(255,107,107,.55); } 50%{ box-shadow:0 0 0 6px rgba(255,107,107,0); } }
 .sj-bar{ height:9px; border-radius:999px; background:rgba(255,255,255,.08); overflow:hidden; }
 .sj-bar > i{ display:block; height:100%; border-radius:999px;
   background: linear-gradient(90deg, #8FE81C, #C9FF63); box-shadow:0 0 12px rgba(182,255,59,.4); }
@@ -375,9 +379,11 @@ def esc_br(text) -> str:
     return esc(text).replace("\r\n", "\n").replace("\n", "<br>")
 
 
-def appbar(user: dict, level: dict, unread: int = 0) -> str:
+def appbar(user: dict, level: dict, unread: int = 0, rival_pending: int = 0) -> str:
     grade = level.get("grade", {})
     badge = f'<span class="sj-chip coral">💌 {unread}</span>' if unread else ""
+    rival_badge = (f'<span class="sj-chip coral sj-alert" title="홈·클럽 → 라이벌 탭에서 수락할 수 있어요">'
+                   f'🔔 라이벌 신청 {int(rival_pending)}건</span>') if rival_pending else ""
     return f"""
 <div class="sj-appbar">
   <div class="sj-brand">
@@ -388,6 +394,7 @@ def appbar(user: dict, level: dict, unread: int = 0) -> str:
     </div>
   </div>
   <div class="sj-userchip">
+    {rival_badge}
     {badge}
     <span class="sj-lv">Lv.{level.get('level',1)}</span>
     <span style="font-weight:800">{esc(user.get('nickname',''))}</span>
@@ -579,7 +586,26 @@ def mission_card(mission: dict, record: dict, status_html: str = "") -> str:
 
 
 def duel_card(rival: dict, my_nick: str) -> str:
+    """1:1 라이벌 카드. 수락 대기(pending)면 승부·집계 대신 대기 상태로 보여준다."""
     mine, other = rival["mine"], rival["other"]
+    doc = rival.get("doc") or {}
+    if doc.get("status") == "수락대기":
+        waiting = ("상대 수락 후 집계 시작" if rival.get("is_challenger", True)
+                   else "내가 수락하면 집계 시작")
+        return f"""
+<div class="sj-card" style="border-color:rgba(255,201,58,.45);background:linear-gradient(180deg,rgba(255,201,58,.10),rgba(17,24,28,.95))">
+  <div class="sj-row"><span class="sj-chip gold">⏳ 수락 대기 중</span><span class="sj-chip">{logic.week_label()}</span></div>
+  <div class="sj-vs" style="margin-top:12px">
+    <div><div class="p">{esc(my_nick)}</div><div class="k">나</div></div>
+    <div class="vs">VS</div>
+    <div><div class="p">{esc(rival['other_nickname'])}</div><div class="k">상대</div></div>
+  </div>
+  <div class="sj-row" style="margin-top:8px">
+    <span class="sj-muted" style="font-size:11.5px">아직 승부가 시작되지 않았어요</span>
+    <span class="sj-chip gold">{waiting}</span>
+  </div>
+</div>
+"""
     a, b = mine["km"], other["km"]
     total = a + b
     aw = 50 if total <= 0 else a / total * 100

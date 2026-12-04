@@ -49,7 +49,18 @@ def _bamboo(user: dict):
                 st.rerun()
         if st.session_state.get(f"bshow_{pid}"):
             for c in comments:
-                ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
+                cid = str(c.get("_id"))
+                if c.get("user_id") == user["id"] or user.get("is_admin"):
+                    cc1, cc2 = st.columns([4, 1])
+                    with cc1:
+                        ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
+                    with cc2:
+                        if st.button("삭제", key=f"bcdel_{pid}_{cid}", use_container_width=True):
+                            ok, msg = db.delete_bamboo_comment(pid, cid, user)
+                            flash(msg, "success" if ok else "error")
+                            st.rerun()
+                else:
+                    ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
             with st.form(f"bcmt_form_{pid}", clear_on_submit=True):
                 txt = st.text_input("익명 댓글", placeholder="익명으로 댓글 남기기",
                                     label_visibility="collapsed")
@@ -59,11 +70,12 @@ def _bamboo(user: dict):
                     if not ok:
                         flash(msg, "error")
                     st.rerun()
-            if p.get("author_id") == user["id"] or user.get("is_admin"):
-                if st.button("🗑 내 글 삭제", key=f"bdel_{pid}", use_container_width=True):
-                    ok, msg = db.delete_bamboo(pid, user)
-                    flash(msg, "success" if ok else "error")
-                    st.rerun()
+        if p.get("author_id") == user["id"] or user.get("is_admin"):
+            label = "🗑 글 삭제" if p.get("author_id") == user["id"] else "🗑 글 삭제 (관리자)"
+            if st.button(label, key=f"bdel_{pid}", use_container_width=True):
+                ok, msg = db.delete_bamboo(pid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
         st.write("")
     st.caption("글·댓글에는 익명 별칭만 보입니다. 다만 운영자(DB 접근 권한자)는 기술적으로 작성자를 확인할 수 있어요.")
 

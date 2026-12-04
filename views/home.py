@@ -66,19 +66,27 @@ def _rival_block(user: dict):
     rivals = db.my_rivals(user["id"])
     pending = db.pending_rival_requests(user["id"])
     active = [r for r in rivals if r["doc"].get("status") in ("진행중", "수락대기")]
+    if pending:
+        names = ", ".join(str(p.get("a_name", "회원")) for p in pending[:3])
+        st.warning(f"🔔 받은 라이벌 신청 {len(pending)}건 · {names} — 수락하면 이번 주 승부가 바로 시작돼요.")
+        if st.button("✅ 받은 라이벌 신청 확인 · 수락하러 가기", key="home_rival_accept",
+                     type="primary", use_container_width=True):
+            st.session_state["page"] = "club"
+            st.session_state["club_section"] = "rival"
+            st.rerun()
     if active:
         r = next((x for x in active if x["doc"].get("status") == "진행중"), active[0])
         ui.md(ui.duel_card(r, user["nickname"]))
         if r["doc"].get("status") == "수락대기":
-            st.caption("상대의 수락을 기다리는 중이에요 · 클럽 탭에서 즉시 매칭으로 바꿀 수 있어요")
+            if r["is_challenger"]:
+                st.caption("상대의 수락을 기다리는 중이에요 · 클럽 → 라이벌에서 즉시 매칭으로 바꿀 수 있어요")
+            else:
+                st.caption("내가 수락하면 이번 주 승부가 시작돼요 · 클럽 → 라이벌에서 수락하세요")
         if st.button("⚔️ 라이벌 상세 보기", key="home_rival_detail", use_container_width=True):
             st.session_state["page"] = "club"
             st.rerun()
     else:
-        if pending:
-            st.info(f"받은 라이벌 신청 {len(pending)}건이 있어요. 클럽 탭에서 수락해보세요!")
-        ui.md("""
-<div class="sj-card">
+        ui.md("""<div class="sj-card">
   <div class="sj-row"><span class="sj-chip coral">⚔️ 1:1 라이벌</span><span class="sj-chip">이번 주 승부</span></div>
   <div style="font-weight:900;font-size:16px;margin-top:10px">이번 주 라이벌을 지목해보세요</div>
   <div class="sj-muted">같은 주(월~일) 누적 거리와 최고 페이스로 실시간 승부!</div>

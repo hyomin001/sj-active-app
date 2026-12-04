@@ -238,7 +238,16 @@ def main():
 
     prog = db.get_progress(user["id"])
     unread = db.praise_unread_count(user["id"])
-    ui.md(ui.appbar(user, prog, unread))
+    pending_rivals = db.pending_rival_requests(user["id"])
+    ui.md(ui.appbar(user, prog, unread, len(pending_rivals)))
+    if pending_rivals:
+        names = ", ".join(str(p.get("a_name", "회원")) for p in pending_rivals[:3])
+        more = " 외" if len(pending_rivals) > 3 else ""
+        if st.button(f"🔔 라이벌 신청 {len(pending_rivals)}건 · {names}{more} — 수락하러 가기",
+                     key="appbar_rival_go", type="primary", use_container_width=True):
+            st.session_state["page"] = "club"
+            st.session_state["club_section"] = "rival"
+            st.rerun()
     _nav(user)
     show_flashes()
 

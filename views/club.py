@@ -68,6 +68,9 @@ def _rival_tab(user: dict):
                            right=f'<span class="sj-chip coral">{rec["win"]}승 {rec["lose"]}패 {rec["draw"]}무</span>'))
 
     pending = db.pending_rival_requests(user["id"])
+    if pending:
+        ui.md(ui.section("🔔 받은 라이벌 신청", f"{len(pending)}건 · 수락하면 이번 주 승부가 바로 시작",
+                         right='<span class="sj-chip coral sj-alert">수락 대기</span>'))
     for p in pending:
         ui.md(f"""
 <div class="sj-card" style="border-color:rgba(255,107,107,.4)">
@@ -93,15 +96,17 @@ def _rival_tab(user: dict):
         ui.md(ui.section("이번 주 대결", logic.week_label()))
         for r in active:
             ui.md(ui.duel_card(r, user["nickname"]))
-            if r["doc"].get("status") == "수락대기" and r["is_challenger"]:
-                if st.button(f'⚡ {r["other_nickname"]}님과 즉시 매칭', key=f"imm_{r['doc']['_id']}",
-                             use_container_width=True):
-                    db.get_db().rivals.update_one({"_id": r["doc"]["_id"]},
-                                                  {"$set": {"status": "진행중", "accepted_at": logic.now_kst().replace(tzinfo=None)}})
-                    flash("즉시 매칭! 이번 주 승부가 시작됐어요.")
-                    st.rerun()
-            elif r["doc"].get("status") == "수락대기":
-                st.caption("상대의 수락을 기다리는 중이에요.")
+            if r["doc"].get("status") == "수락대기":
+                if r["is_challenger"]:
+                    if st.button(f'⚡ {r["other_nickname"]}님과 즉시 매칭', key=f"imm_{r['doc']['_id']}",
+                                 use_container_width=True):
+                        db.get_db().rivals.update_one({"_id": r["doc"]["_id"]},
+                                                      {"$set": {"status": "진행중", "accepted_at": logic.now_kst().replace(tzinfo=None)}})
+                        flash("즉시 매칭! 이번 주 승부가 시작됐어요.")
+                        st.rerun()
+                    st.caption("상대가 수락하면 자동으로 집계가 시작돼요. 기다리지 않으려면 즉시 매칭으로 바꿀 수 있어요.")
+                else:
+                    st.caption("위 '받은 라이벌 신청' 카드에서 수락하면 이번 주 승부가 시작돼요.")
     else:
         st.info("이번 주 라이벌이 아직 없어요. 아래에서 지목해보세요!")
 
@@ -229,13 +234,19 @@ def _settle_tab(user: dict):
 
 
 def render(user: dict):
-    ui.md(ui.hero("CLUB MODE", "클럽 하우스", "챌린지 · 라이벌 · 뱃지 · 코스 · 정산까지 한곳에서",
-                        right=f'<span class="sj-chip volt">Lv.{db.get_progress(user["id"])["level"]}</span>'))
     feats = db.get_features()
+    pending_count = len(db.pending_rival_requests(user["id"])) if feats.get("rival", True) else 0
+    alert = (f'<span class="sj-chip coral sj-alert">🔔 라이벌 신청 {pending_count}건</span> '
+             if pending_count else "")
+    ui.md(ui.hero("CLUB MODE", "클럽 하우스", "챌린지 · 라이벌 · 뱃지 · 코스 · 정산까지 한곳에서",
+                        right=f'{alert}<span class="sj-chip volt">Lv.{db.get_progress(user["id"])["level"]}</span>'))
     sections = [("🏁 챌린지", _challenge_tab)]
     if feats.get("rival", True):
         sections.append(("⚔️ 라이벌", _rival_tab))
     sections += [("🎖️ 뱃지", _badge_tab), ("🗺️ 코스", _course_tab), ("🧾 정산기", _settle_tab)]
+    if st.session_state.pop("club_section", None) == "rival":
+        # 상단 알림·홈에서 "수락하러 가기"로 들어오면 라이벌 탭이 먼저 열리게 한다
+        sections.sort(key=lambda s: 0 if s[1] is _rival_tab else 1)
     tabs = st.tabs([label for label, _fn in sections])
     for tab, (_label, fn) in zip(tabs, sections):
         with tab:

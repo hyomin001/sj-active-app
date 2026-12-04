@@ -542,6 +542,32 @@ def delete_own_account(user_id, password):
     return True, "계정을 삭제했어요. 그동안 함께 달려줘서 고마워요!"
 
 
+def admin_adjust_user(user_id, admin: dict, exp: int = 0, point: int = 0, reason: str = ""):
+    """관리자가 회원의 EXP·포인트를 수동으로 조정한다(조정 내역은 exp_log에 남긴다)."""
+    if not (admin or {}).get("is_admin"):
+        return False, "관리자만 EXP·포인트를 조정할 수 있어요."
+    try:
+        exp_delta, point_delta = int(exp or 0), int(point or 0)
+    except (TypeError, ValueError):
+        return False, "조정할 EXP·포인트는 숫자로 입력해주세요."
+    if exp_delta == 0 and point_delta == 0:
+        return False, "조정할 EXP나 포인트를 입력해주세요."
+    user = get_user_by_id(user_id)
+    if not user:
+        return False, "회원을 찾을 수 없어요."
+    new_exp = max(0, int(user.get("exp", 0) or 0) + exp_delta)
+    new_point = max(0, int(user.get("points", 0) or 0) + point_delta)
+    get_db().users.update_one({"_id": user["_id"]}, {"$set": {"exp": new_exp, "points": new_point}})
+    get_db().exp_log.insert_one({
+        "user_id": str(user_id), "kind": "admin_adjust",
+        "exp": exp_delta, "point": point_delta,
+        "dedupe": f"admin_adjust:{_secrets.token_hex(6)}",
+        "reason": (reason or "").strip()[:120], "by": admin.get("nickname", ""),
+        "created_at": _now(),
+    })
+    return True, f'EXP {exp_delta:+d} · 포인트 {point_delta:+d} 조정했어요.'
+
+
 # ============================================================
 # 접속 현황
 # ============================================================
@@ -599,6 +625,30 @@ def _add_exp_capped(user_id, exp: int, point: int, kind: str, dedupe: str = ""):
     if cap is not None and daily_exp_count(user_id, kind) >= cap:
         return False, None
     return add_exp(user_id, exp, point, kind=kind, dedupe=dedupe)
+
+
+def _revoke_exp(user_id, dedupe: str) -> tuple[int, int]:
+    """해당 지급 기록(exp_log.dedupe)이 있으면 EXP·포인트를 회수하고 기록을 지운다.
+
+    기록·메시지·게시글을 삭제하거나 거리를 줄여 수정할 때, 부풀린 EXP가 남지 않도록 쓴다.
+    잔액은 0 미만으로 내려가지 않는다. 반환: (회수 EXP, 회수 포인트)
+    """
+    if not dedupe:
+        return 0, 0
+    db = get_db()
+    doc = db.exp_log.find_one({"user_id": str(user_id), "dedupe": dedupe})
+    if not doc:
+        return 0, 0
+    exp_back = int(doc.get("exp", 0) or 0)
+    point_back = int(doc.get("point", 0) or 0)
+    oid = _oid(user_id)
+    if oid:
+        user = db.users.find_one({"_id": oid}) or {}
+        new_exp = max(0, int(user.get("exp", 0) or 0) - exp_back)
+        new_point = max(0, int(user.get("points", 0) or 0) - point_back)
+        db.users.update_one({"_id": oid}, {"$set": {"exp": new_exp, "points": new_point}})
+    db.exp_log.delete_one({"_id": doc["_id"]})
+    return exp_back, point_back
 
 
 def get_progress(user_id) -> dict:
@@ -697,14 +747,132 @@ def delete_run(user_id, run_id):
     res = db.runs.delete_one({"_id": oid, "user_id": uid})
     if not res.deleted_count:
         return False, "기록을 찾을 수 없어요."
-    exp_doc = db.exp_log.find_one({"user_id": uid, "dedupe": f"run:{oid}"})
-    if exp_doc:
-        user = db.users.find_one({"_id": ObjectId(uid)}) or {}
-        new_exp = max(0, int(user.get("exp", 0) or 0) - int(exp_doc.get("exp", 0) or 0))
-        new_point = max(0, int(user.get("points", 0) or 0) - int(exp_doc.get("point", 0) or 0))
-        db.users.update_one({"_id": ObjectId(uid)}, {"$set": {"exp": new_exp, "points": new_point}})
-        db.exp_log.delete_one({"_id": exp_doc["_id"]})
+    _revoke_exp(uid, f"run:{oid}")
     return True, "기록을 삭제했어요."
+
+
+# ---------------------------------------------------------------- 관리자: 기록 관리
+def admin_list_runs(admin: dict, keyword: str = "", user_id: str = "",
+                    start: str = "", end: str = "", limit: int = 100) -> list:
+    """관리자용 전체 기록 조회. 닉네임·아이디·코스·메모로 검색하고 기간으로 거른다."""
+    if not (admin or {}).get("is_admin"):
+        return []
+    db = get_db()
+    query: dict = {}
+    kw = (keyword or "").strip()
+    if user_id:
+        query["user_id"] = str(user_id)
+    if kw:
+        pattern = re.compile(re.escape(kw), re.IGNORECASE)
+        uids = [str(u["_id"]) for u in db.users.find(
+            {"$or": [{"nickname": pattern}, {"username": pattern}]}, {"_id": 1})]
+        ors = [{"nickname": pattern}, {"course": pattern}, {"memo": pattern}]
+        if uids:
+            ors.append({"user_id": {"$in": uids}})
+        query["$or"] = ors
+    date_query = {}
+    if start:
+        date_query["$gte"] = str(start)[:10]
+    if end:
+        date_query["$lte"] = str(end)[:10]
+    if date_query:
+        query["date"] = date_query
+    try:
+        rows = db.runs.find(query).sort("date", DESCENDING).limit(max(1, int(limit)))
+        return list(rows)
+    except Exception:
+        return []
+
+
+def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, new_date=None,
+                     course=None, memo=None, run_time=None):
+    """관리자가 회원의 운동 기록을 수정한다. 페이스를 다시 계산하고 EXP·포인트도 재정산한다."""
+    if not (admin or {}).get("is_admin"):
+        return False, "관리자만 기록을 수정할 수 있어요."
+    db = get_db()
+    oid = _oid(run_id)
+    run = db.runs.find_one({"_id": oid}) if oid else None
+    if not run:
+        return False, "기록을 찾을 수 없어요."
+
+    km = logic.to_float(run.get("distance_km"), 0) or 0
+    if distance_km is not None:
+        km = logic.to_float(distance_km, 0) or 0
+    dur = int(run.get("duration_sec", 0) or 0)
+    if duration_sec is not None:
+        dur = logic.to_int(duration_sec, 0) or 0
+    if km <= 0:
+        return False, "거리는 0보다 크게 입력해주세요."
+    if km > 200:
+        return False, "거리는 200km 이하로 입력해주세요."
+    if dur <= 0:
+        return False, "걸린 시간(시/분/초)을 입력해주세요."
+    if dur / km < MIN_PACE_SEC:
+        return False, "페이스가 2분/km보다 빨라요. 거리와 시간을 다시 확인해주세요."
+
+    date_str = run.get("date")
+    if new_date:
+        try:
+            date_str = logic.parse_date(new_date).isoformat()
+        except Exception:
+            return False, "날짜 형식이 올바르지 않아요."
+        if logic.parse_date(date_str) > logic.now_kst().date():
+            return False, "오늘 이후 날짜로는 수정할 수 없어요."
+
+    dup = db.runs.find_one({"user_id": run["user_id"], "date": date_str,
+                            "distance_km": round(km, 3), "duration_sec": dur,
+                            "_id": {"$ne": oid}})
+    if dup:
+        return False, "같은 회원의 같은 날짜·거리·시간 기록이 이미 있어요."
+
+    pace = logic.calc_pace(dur, km)
+    changes = {
+        "date": date_str, "distance_km": round(km, 3), "duration_sec": dur, "pace_sec": pace,
+        "edited_at": _now(), "edited_by": admin.get("nickname", ""),
+    }
+    if course is not None:
+        changes["course"] = str(course).strip()[:60]
+    if memo is not None:
+        changes["memo"] = str(memo).strip()[:300]
+    if run_time is not None:
+        changes["run_time"] = str(run_time)[:5]
+    db.runs.update_one({"_id": oid}, {"$set": changes})
+
+    # 거리가 바뀌면 그 기록으로 지급된 EXP·포인트를 새 거리 기준으로 다시 맞춘다
+    exp_doc = db.exp_log.find_one({"user_id": run["user_id"], "dedupe": f"run:{oid}"})
+    diff_exp = diff_point = 0
+    if exp_doc:
+        new_exp, new_point = logic.run_rewards(km)
+        diff_exp = int(new_exp) - int(exp_doc.get("exp", 0) or 0)
+        diff_point = int(new_point) - int(exp_doc.get("point", 0) or 0)
+        db.exp_log.update_one({"_id": exp_doc["_id"]}, {"$set": {"exp": int(new_exp), "point": int(new_point)}})
+        uoid = _oid(run["user_id"])
+        if uoid and (diff_exp or diff_point):
+            user = db.users.find_one({"_id": uoid}) or {}
+            db.users.update_one({"_id": uoid}, {"$set": {
+                "exp": max(0, int(user.get("exp", 0) or 0) + diff_exp),
+                "points": max(0, int(user.get("points", 0) or 0) + diff_point),
+            }})
+    tail = f' · 페이스 {logic.fmt_pace(pace)}/km'
+    if diff_exp or diff_point:
+        tail += f" · EXP·포인트 {diff_exp:+d}/{diff_point:+d} 재정산"
+    return True, "기록을 수정했어요" + tail
+
+
+def admin_delete_run(run_id, admin: dict):
+    """관리자가 회원의 기록을 삭제한다(그 기록으로 받은 EXP·포인트 회수)."""
+    if not (admin or {}).get("is_admin"):
+        return False, "관리자만 기록을 삭제할 수 있어요."
+    db = get_db()
+    oid = _oid(run_id)
+    run = db.runs.find_one({"_id": oid}) if oid else None
+    if not run:
+        return False, "기록을 찾을 수 없어요."
+    res = db.runs.delete_one({"_id": oid})
+    if not res.deleted_count:
+        return False, "기록을 찾을 수 없어요."
+    _revoke_exp(run["user_id"], f"run:{oid}")
+    return True, f'{run.get("nickname", "회원")}님의 {logic.fmt_km(run.get("distance_km"))}km 기록을 삭제하고 EXP·포인트를 회수했어요.'
 
 
 def my_runs(user_id, limit: int = 50) -> list:
@@ -1169,11 +1337,31 @@ def delete_photo(photo_id, user: dict):
     if doc["user_id"] != user["id"] and not user.get("is_admin"):
         return False, "내 사진만 삭제할 수 있어요."
     get_db().photos.delete_one({"_id": oid})
+    _revoke_exp(doc["user_id"], f"photo:{oid}")
     try:
         _photo_bytes_cached.clear()
     except Exception:
         pass
+    if doc["user_id"] != user["id"]:
+        return True, f'{doc.get("nickname", "회원")}님의 사진을 삭제했어요. (관리자 권한)'
     return True, "사진을 삭제했어요."
+
+
+def delete_photo_comment(photo_id, comment_id, user: dict):
+    """사진 댓글 삭제(작성자 또는 관리자). 댓글로 받은 EXP도 회수한다."""
+    oid = _oid(photo_id)
+    cid = _oid(comment_id)
+    doc = get_db().photos.find_one({"_id": oid}) if oid else None
+    if not doc:
+        return False, "사진을 찾을 수 없어요."
+    comment = next((c for c in (doc.get("comments") or []) if str(c.get("_id")) == str(cid)), None)
+    if not comment:
+        return False, "댓글을 찾을 수 없어요."
+    if comment.get("user_id") != user["id"] and not user.get("is_admin"):
+        return False, "내 댓글 또는 관리자만 삭제할 수 있어요."
+    get_db().photos.update_one({"_id": oid}, {"$pull": {"comments": {"_id": cid}}})
+    _revoke_exp(comment.get("user_id"), f"pcomment:{cid}")
+    return True, "댓글을 삭제했어요."
 
 
 def photo_storage_limit_bytes() -> int:
@@ -1598,6 +1786,14 @@ def list_messages(room, limit: int = 80) -> list:
     return docs
 
 
+def list_recent_messages(room: Optional[str] = None, limit: int = 60) -> list:
+    """관리자용: 방을 지정하지 않으면 모든 톡방의 최근 메시지를 시간순으로 돌려준다."""
+    query = {"room": room} if room and room in CHAT_ROOMS else {}
+    docs = list(get_db().messages.find(query).sort("created_at", DESCENDING).limit(limit))
+    docs.reverse()
+    return docs
+
+
 def delete_message(msg_id, user: dict):
     oid = _oid(msg_id)
     doc = get_db().messages.find_one({"_id": oid}) if oid else None
@@ -1606,6 +1802,9 @@ def delete_message(msg_id, user: dict):
     if doc["user_id"] != user["id"] and not user.get("is_admin"):
         return False, "내 메시지만 삭제할 수 있어요."
     get_db().messages.delete_one({"_id": oid})
+    _revoke_exp(doc.get("user_id"), f"chat:{oid}")
+    if doc["user_id"] != user["id"]:
+        return True, f'{doc.get("nickname", "회원")}님의 메시지를 삭제했어요. (관리자 권한)'
     return True, "메시지를 삭제했어요."
 
 
@@ -1679,7 +1878,27 @@ def delete_bamboo(bamboo_id, user: dict):
     if doc.get("author_id") != user["id"] and not user.get("is_admin"):
         return False, "내 글 또는 관리자만 삭제할 수 있어요."
     get_db().bamboo.delete_one({"_id": oid})
+    _revoke_exp(doc.get("author_id"), f"bamboo:{oid}")
+    for c in doc.get("comments") or []:
+        _revoke_exp(c.get("user_id"), f"bcomment:{c.get('_id')}")
     return True, "글을 삭제했어요."
+
+
+def delete_bamboo_comment(bamboo_id, comment_id, user: dict):
+    """대나무숲 댓글 삭제(댓글 작성자 또는 관리자). 댓글 EXP도 회수한다."""
+    oid = _oid(bamboo_id)
+    cid = _oid(comment_id)
+    doc = get_db().bamboo.find_one({"_id": oid}) if oid else None
+    if not doc:
+        return False, "글을 찾을 수 없어요."
+    comment = next((c for c in (doc.get("comments") or []) if str(c.get("_id")) == str(cid)), None)
+    if not comment:
+        return False, "댓글을 찾을 수 없어요."
+    if comment.get("user_id") != user["id"] and not user.get("is_admin"):
+        return False, "내 댓글 또는 관리자만 삭제할 수 있어요."
+    get_db().bamboo.update_one({"_id": oid}, {"$pull": {"comments": {"_id": cid}}})
+    _revoke_exp(comment.get("user_id"), f"bcomment:{cid}")
+    return True, "댓글을 삭제했어요."
 
 
 def send_praise(from_user: dict, to_user_id, text: str):

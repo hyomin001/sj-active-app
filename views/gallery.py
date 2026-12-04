@@ -65,21 +65,33 @@ def _photo_card(p: dict, user: dict):
                 ok, msg = db.set_photo_pinned(pid, user, not pinned)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
+        if p["user_id"] == user["id"] or user.get("is_admin"):
+            label = "🗑 내 사진 삭제" if p["user_id"] == user["id"] else "🗑 사진 삭제 (관리자)"
+            if st.button(label, key=f"delphoto_{pid}", use_container_width=True):
+                ok, msg = db.delete_photo(pid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
 
         if st.session_state.get(f"show_cmt_{pid}"):
             for c in comments:
-                ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
+                cid = str(c.get("_id"))
+                if c.get("user_id") == user["id"] or user.get("is_admin"):
+                    cc1, cc2 = st.columns([4, 1])
+                    with cc1:
+                        ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
+                    with cc2:
+                        if st.button("삭제", key=f"pcdel_{pid}_{cid}", use_container_width=True):
+                            ok, msg = db.delete_photo_comment(pid, cid, user)
+                            flash(msg, "success" if ok else "error")
+                            st.rerun()
+                else:
+                    ui.md(f'<div class="sj-comment"><b>{ui.esc(c["nickname"])}</b> {ui.esc(c["text"])}</div>')
             with st.form(f"cmt_{pid}", clear_on_submit=True):
                 txt = st.text_input("댓글", placeholder="따뜻한 한마디", label_visibility="collapsed")
                 if st.form_submit_button("댓글 등록", use_container_width=True) and txt.strip():
                     ok, msg = db.add_photo_comment(pid, user, txt)
                     if not ok:
                         flash(msg, "error")
-                    st.rerun()
-            if p["user_id"] == user["id"] or user.get("is_admin"):
-                if st.button("🗑 사진 삭제", key=f"delphoto_{pid}", use_container_width=True):
-                    ok, msg = db.delete_photo(pid, user)
-                    flash(msg, "success" if ok else "error")
                     st.rerun()
             with st.expander("🚨 신고"):
                 reason = st.text_input("신고 사유", key=f"reason_{pid}")

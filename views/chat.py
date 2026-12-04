@@ -73,6 +73,27 @@ def _room(room: str, user: dict):
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 
+    if user.get("is_admin"):
+        with st.expander("🛠 관리자 · 메시지 삭제"):
+            st.caption("관리자는 모든 회원의 메시지를 삭제할 수 있어요. "
+                       "삭제하면 그 메시지로 받은 EXP·포인트도 함께 회수됩니다.")
+            msgs = list(reversed(db.list_messages(room, 100)))
+            if not msgs:
+                st.caption("이 톡방에 삭제할 메시지가 없어요.")
+            else:
+                options = []
+                for m in msgs:
+                    when = m["created_at"].strftime("%m/%d %H:%M") if m.get("created_at") else ""
+                    body = (m.get("text") or "").replace("\n", " ")[:24]
+                    options.append(f'{when} · {m.get("nickname","")} · {body}')
+                pick = st.selectbox("메시지 선택", range(len(msgs)),
+                                    format_func=lambda i: options[i], key=f"adm_pick_{room}")
+                if st.button("선택한 메시지 삭제", key=f"adm_delmsg_{room}", type="primary",
+                             use_container_width=True):
+                    ok, msg = db.delete_message(str(msgs[pick]["_id"]), user)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+
 
 def render(user: dict):
     ui.md(ui.hero("CLUB CHAT", "동호회 톡방", "전체톡에서 수다, 번개모집톡에서 러닝 약속 잡기",

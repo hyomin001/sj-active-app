@@ -1,13 +1,14 @@
 # -*- coding: utf-8 -*-
-"""관리자 페이지: 회원 관리, 공지, 신고/게시글 관리, 일정 관리, 초대코드 확인."""
+"""관리자 페이지: 회원, 운동 기록, 톡방·광장·사진, 일정·투표, 공지·신고 관리."""
 import streamlit as st
 
 from utils import db, logic, ui
-from utils.constants import DEFAULT_INVITE_CODE, DEPARTMENTS
+from utils.constants import DEFAULT_INVITE_CODE
 from utils.flash import flash
 
 
-def _members():
+# ---------------------------------------------------------------- 회원
+def _members(user: dict):
     users = db.list_users()
     ui.md(ui.section("👥 회원 관리", f"{len(users)}명"))
     for u in users:
@@ -36,7 +37,197 @@ def _members():
                     flash(f'{u["nickname"]} 회원을 삭제했어요.')
                     st.rerun()
 
+            st.markdown("**EXP · 포인트 수동 조정**")
+            with st.form(f"adjust_{u['_id']}"):
+                a1, a2 = st.columns(2)
+                exp_delta = a1.number_input("EXP 증감", min_value=-100000, max_value=100000,
+                                            value=0, step=10, key=f"adj_exp_{u['_id']}")
+                point_delta = a2.number_input("포인트 증감", min_value=-100000, max_value=100000,
+                                              value=0, step=10, key=f"adj_pt_{u['_id']}")
+                reason = st.text_input("사유 (선택)", placeholder="예: 기록 오류 보정",
+                                       key=f"adj_reason_{u['_id']}")
+                if st.form_submit_button("조정 적용", use_container_width=True):
+                    ok, msg = db.admin_adjust_user(str(u["_id"]), user, exp_delta, point_delta, reason)
+                    flash(msg, "success" if ok else "error")
+                    if ok:
+                        st.rerun()
+            st.caption("조정 내역은 EXP 기록에 'admin_adjust'로 남고, 잔액은 0 미만으로 내려가지 않아요.")
 
+
+# ---------------------------------------------------------------- 운동 기록
+def _runs(user: dict):
+    ui.md(ui.section("🏃 운동 기록 관리", "모든 회원 기록 검색 · 수정 · 삭제"))
+    st.caption("수정하면 페이스가 다시 계산되고, 바뀐 거리에 맞춰 받은 EXP·포인트가 재정산돼요. "
+               "삭제하면 그 기록으로 받은 EXP·포인트를 회수합니다.")
+    c1, c2 = st.columns([2, 1])
+    with c1:
+        keyword = st.text_input("검색", placeholder="닉네임 · 아이디 · 코스 · 메모",
+                                key="adm_run_kw")
+    with c2:
+        period = st.selectbox("기간", ["최근 30일", "최근 7일", "전체"], key="adm_run_period")
+    start = ""
+    if period != "전체":
+        start = logic.date_kst(-30 if period == "최근 30일" else -7)
+
+    runs = db.admin_list_runs(user, keyword=keyword, start=start, limit=60)
+    st.caption(f"검색 결과 {len(runs)}건 · 최근 60건까지 표시")
+    if not runs:
+        ui.md(ui.empty("🏃", "조건에 맞는 기록이 없어요."))
+        return
+
+    for r in runs:
+        rid = str(r["_id"])
+        dur = int(r.get("duration_sec") or 0)
+        hours, rem = divmod(dur, 3600)
+        minutes, seconds = divmod(rem, 60)
+        title = (f'{r.get("date","")} · {r.get("nickname","?")} · '
+                 f'{logic.fmt_km(r.get("distance_km"))}km · {logic.fmt_duration(dur)} · '
+                 f'{logic.fmt_pace(r.get("pace_sec"))}/km')
+        with st.expander(title):
+            with st.form(f"adm_run_form_{rid}"):
+                d1, d2 = st.columns(2)
+                new_date = d1.date_input("날짜", value=logic.parse_date(r["date"]),
+                                         max_value=logic.now_kst().date(), format="YYYY-MM-DD",
+                                         key=f"rd_{rid}")
+                new_km = d2.number_input("거리 (km)", min_value=0.1, max_value=200.0,
+                                         value=float(r.get("distance_km") or 0.1), step=0.1,
+                                         format="%.1f", key=f"rk_{rid}")
+                h1, h2, h3 = st.columns(3)
+                new_h = h1.number_input("시", min_value=0, max_value=23, value=int(hours), step=1,
+                                        key=f"rh_{rid}")
+                new_m = h2.number_input("분", min_value=0, max_value=59, value=int(minutes), step=1,
+                                        key=f"rm_{rid}")
+                new_s = h3.number_input("초", min_value=0, max_value=59, value=int(seconds), step=5,
+                                        key=f"rs_{rid}")
+                new_course = st.text_input("코스", value=r.get("course") or "", key=f"rc_{rid}")
+                new_memo = st.text_input("메모", value=r.get("memo") or "", key=f"rmemo_{rid}")
+                if st.form_submit_button("수정 저장", type="primary", use_container_width=True):
+                    ok, msg = db.admin_update_run(
+                        rid, user, distance_km=new_km,
+                        duration_sec=logic.parse_hms(new_h, new_m, new_s),
+                        new_date=new_date.isoformat(), course=new_course, memo=new_memo)
+                    flash(msg, "success" if ok else "error")
+                    if ok:
+                        st.rerun()
+            st.caption(f'기록 시각 {r.get("created_at").strftime("%Y-%m-%d %H:%M") if r.get("created_at") else "-"}'
+                       + (f' · 수정 {r["edited_by"]}' if r.get("edited_by") else ""))
+            if st.button("🗑 이 기록 삭제", key=f"adm_delrun_{rid}", use_container_width=True):
+                ok, msg = db.admin_delete_run(rid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+
+# ---------------------------------------------------------------- 톡방
+def _chat(user: dict):
+    ui.md(ui.section("💬 톡방 메시지 관리", "최근 메시지 조회 · 삭제"))
+    st.caption("관리자는 모든 회원의 메시지를 삭제할 수 있어요. 삭제하면 그 메시지로 받은 EXP·포인트도 회수됩니다.")
+    room = st.selectbox("톡방", ["전체", "전체톡", "번개모집톡"], key="adm_chat_room")
+    msgs = db.list_recent_messages(None if room == "전체" else room, limit=40)
+    if not msgs:
+        ui.md(ui.empty("💬", "메시지가 없어요."))
+        return
+    for m in reversed(msgs):
+        c1, c2 = st.columns([4, 1])
+        with c1:
+            kind = "" if m.get("kind") == "text" else " · 시스템"
+            when = m["created_at"].strftime("%m/%d %H:%M") if m.get("created_at") else ""
+            body = ui.esc_br((m.get("text") or "")[:90])
+            ui.md(f'<div class="sj-li"><div style="flex:1;min-width:0">'
+                  f'<div class="t">{ui.esc(m.get("room",""))} · {ui.esc(m.get("nickname",""))}</div>'
+                  f'<div class="m">{when}{kind} · {body}</div></div></div>')
+        with c2:
+            if st.button("삭제", key=f"adm_delmsg_{m['_id']}", use_container_width=True):
+                ok, msg = db.delete_message(str(m["_id"]), user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+
+# ---------------------------------------------------------------- 대나무숲
+def _bamboo_admin(user: dict):
+    posts = db.list_bamboo(limit=20)
+    ui.md(ui.section("🎋 대나무숲 글·댓글 관리", f"최근 {len(posts)}건"))
+    if not posts:
+        ui.md(ui.empty("🎋", "대나무숲 글이 없어요."))
+        return
+    for p in posts:
+        pid = str(p["_id"])
+        head = f'{p.get("alias","익명")} · {p["created_at"].strftime("%m/%d %H:%M")} · {(p.get("text") or "")[:26]}'
+        with st.expander(head):
+            ui.md(f'<div class="sj-post"><div class="body">{ui.esc_br(p.get("text",""))}</div>'
+                  f'<div class="foot">❤️ {len(p.get("likes") or [])} · 💬 {len(p.get("comments") or [])}</div></div>')
+            for c in p.get("comments") or []:
+                cid = str(c.get("_id"))
+                c1, c2 = st.columns([4, 1])
+                with c1:
+                    ui.md(f'<div class="sj-comment"><b>{ui.esc(c.get("nickname",""))}</b> '
+                          f'{ui.esc(c.get("text",""))}</div>')
+                with c2:
+                    if st.button("삭제", key=f"adm_bc_{pid}_{cid}", use_container_width=True):
+                        ok, msg = db.delete_bamboo_comment(pid, cid, user)
+                        flash(msg, "success" if ok else "error")
+                        st.rerun()
+            if st.button("🗑 글 삭제", key=f"adm_bd_{pid}", type="primary", use_container_width=True):
+                ok, msg = db.delete_bamboo(pid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+    st.caption("대나무숲은 화면에 익명 별칭만 보이지만, 관리자는 운영 목적으로 글·댓글을 삭제할 수 있어요.")
+
+
+# ---------------------------------------------------------------- 갤러리
+def _gallery_admin(user: dict):
+    photos = db.list_photos(limit=24)
+    stats = db.photo_storage_stats()
+    ui.md(ui.section("📸 갤러리 사진 관리", f'최근 {len(photos)}장 · 전체 {stats["count"]}장'))
+    if not photos:
+        ui.md(ui.empty("📸", "사진이 없어요."))
+        return
+    for p in photos:
+        pid = str(p["_id"])
+        c1, c2 = st.columns([4, 1])
+        with c1:
+            caption = p.get("caption") or "(설명 없음)"
+            st.caption(f'{p.get("date","")} · {p.get("nickname","")} · {p.get("meet_tag") or "자유"} · {caption}')
+        with c2:
+            if st.button("🗑 삭제", key=f"adm_delphoto_{pid}", use_container_width=True):
+                ok, msg = db.delete_photo(pid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+    st.caption("사진을 삭제하면 올릴 때 받은 EXP·포인트도 회수됩니다. 용량이 부족하면 아래 '사진 저장 용량'에서 정리하세요.")
+
+
+# ---------------------------------------------------------------- 투표
+def _polls(user: dict):
+    polls = db.list_polls(limit=10)
+    ui.md(ui.section("🗳️ 투표 관리", f"{len(polls)}건"))
+    if not polls:
+        ui.md(ui.empty("🗳️", "아직 투표가 없어요."))
+        return
+    for p in polls:
+        pid = str(p["_id"])
+        res = db.poll_results(p)
+        tally = " / ".join(f'{row["text"]} {row["count"]}표' for row in res["rows"])
+        created = p["created_at"].strftime("%m/%d") if p.get("created_at") else ""
+        ui.md(f'<div class="sj-card"><div class="sj-row">'
+              f'<span class="sj-chip {"coral" if res["closed"] else "volt"}">'
+              f'{"마감" if res["closed"] else "진행 중"}</span>'
+              f'<span class="sj-muted">{created} · {res["voters"]}명 참여</span></div>'
+              f'<div style="font-weight:900;margin-top:6px">{ui.esc(p.get("title",""))}</div>'
+              f'<div class="sj-muted">{ui.esc(tally)}</div></div>')
+        c1, c2 = st.columns(2)
+        with c1:
+            if not res["closed"]:
+                if st.button("⏹ 마감", key=f"adm_close_{pid}", use_container_width=True):
+                    ok, msg = db.close_poll(pid, user)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+        with c2:
+            if st.button("🗑 삭제", key=f"adm_delpoll_{pid}", use_container_width=True):
+                ok, msg = db.delete_poll(pid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+
+# ---------------------------------------------------------------- 사진 용량
 def _photo_storage():
     """사진 총 용량 게이지 + 오래된 사진 정리."""
     stats = db.photo_storage_stats()
@@ -84,6 +275,7 @@ def _features(user: dict):
     st.caption("끄면 홈·클럽·러닝 화면에서 해당 영역이 숨겨져요. 기록·뱃지·EXP는 그대로 유지됩니다.")
 
 
+# ---------------------------------------------------------------- 공지
 def _notices(user: dict):
     ui.md(ui.section("📢 공지 관리", ""))
     with st.form("notice_form", clear_on_submit=True):
@@ -106,6 +298,7 @@ def _notices(user: dict):
                 st.rerun()
 
 
+# ---------------------------------------------------------------- 신고
 def _reports(user: dict):
     reports = db.list_reports()
     open_cnt = len([r for r in reports if r.get("status") != "처리완료"])
@@ -130,14 +323,15 @@ def _reports(user: dict):
   <span class="sj-muted" style="font-size:10.5px">{r['created_at'].strftime('%m/%d %H:%M')} · {ui.esc(r.get('status',''))}</span></div>
   <div style="font-size:13px;margin-top:6px">사유: {ui.esc(r.get('reason') or '(없음)')}</div>
   <div class="sj-muted" style="font-size:11.5px;margin-top:4px">{ui.esc(preview)}</div>
-</div>""")
+</div>
+""")
         c1, c2 = st.columns(2)
         with c1:
             if st.button("🗑 게시글 삭제", key=f"rdel_{r['_id']}", use_container_width=True):
                 if r["target_type"] == "photo":
-                    db.get_db().photos.delete_one({"_id": db._oid(r["target_id"])})
+                    db.delete_photo(r["target_id"], user)
                 else:
-                    db.get_db().bamboo.delete_one({"_id": db._oid(r["target_id"])})
+                    db.delete_bamboo(r["target_id"], user)
                 db.resolve_report(str(r["_id"]))
                 flash("게시글을 삭제하고 신고를 처리완료로 바꿨어요.")
                 st.rerun()
@@ -148,14 +342,17 @@ def _reports(user: dict):
                     st.rerun()
 
 
+# ---------------------------------------------------------------- 일정
 def _events_admin(user: dict):
     events = db.list_events(limit=60)
     ui.md(ui.section("📅 일정 관리", f"{len(events)}건"))
+    if not events:
+        st.caption("등록된 일정이 없어요.")
     for ev in events:
         c1, c2 = st.columns([4, 1])
         with c1:
             ui.md(f'{ev["date"][5:]} · {ev["type"]} · **{ui.esc(ev["title"])}** '
-                        f'<span class="sj-muted">({ui.esc(ev.get("place") or "장소 미정")})</span>')
+                  f'<span class="sj-muted">({ui.esc(ev.get("place") or "장소 미정")})</span>')
         with c2:
             if st.button("삭제", key=f"adelev_{ev['_id']}", use_container_width=True):
                 ok, msg = db.delete_event(str(ev["_id"]), user)
@@ -167,8 +364,8 @@ def render(user: dict):
     if not user.get("is_admin"):
         st.error("관리자만 접근할 수 있는 페이지예요.")
         return
-    ui.md(ui.hero("ADMIN", "관리자 페이지", "회원 · 공지 · 신고 · 일정을 관리합니다",
-                        right='<span class="sj-chip coral">운영진 전용</span>'))
+    ui.md(ui.hero("ADMIN", "관리자 페이지", "회원 · 기록 · 톡방 · 광장 · 일정을 관리합니다",
+                  right='<span class="sj-chip coral">운영진 전용</span>'))
 
     if db.invite_code().strip().upper() == DEFAULT_INVITE_CODE.strip().upper():
         st.warning("초대코드가 기본값 그대로예요. Streamlit Secrets의 CLUB_INVITE_CODE를 동호회 전용 코드로 바꿔주세요. "
@@ -191,9 +388,9 @@ def render(user: dict):
     st.write("")
 
     ui.md(f'<div class="sj-card"><div class="sj-row"><span class="sj-chip cyan">🔑 초대코드</span>'
-                f'<span style="font-weight:900;letter-spacing:.12em">{ui.esc(db.invite_code())}</span></div>'
-                f'<div class="sj-muted" style="margin-top:6px">신규 회원은 이 코드(대소문자 무관)를 입력해야 가입할 수 있어요. '
-                f'변경은 Streamlit Secrets의 CLUB_INVITE_CODE에서.</div></div>')
+          f'<span style="font-weight:900;letter-spacing:.12em">{ui.esc(db.invite_code())}</span></div>'
+          f'<div class="sj-muted" style="margin-top:6px">신규 회원은 이 코드(대소문자 무관)를 입력해야 가입할 수 있어요. '
+          f'변경은 Streamlit Secrets의 CLUB_INVITE_CODE에서.</div></div>')
 
     with st.expander("🏁 챌린지 목표 설정"):
         ch = db.get_challenge()
@@ -209,14 +406,26 @@ def render(user: dict):
     _photo_storage()
     st.write("")
 
-    t1, t2, t3, t4 = st.tabs(["👥 회원", "📢 공지", "🚨 신고", "📅 일정"])
+    t1, t2, t3, t4, t5 = st.tabs(["👥 회원", "🏃 기록", "💬 소통", "📅 일정·투표", "📢 공지·신고"])
     with t1:
-        _members()
+        _members(user)
     with t2:
-        _notices(user)
+        _runs(user)
     with t3:
-        _reports(user)
+        s1, s2, s3 = st.tabs(["💬 톡방", "🎋 대나무숲", "📸 갤러리"])
+        with s1:
+            _chat(user)
+        with s2:
+            _bamboo_admin(user)
+        with s3:
+            _gallery_admin(user)
     with t4:
         _events_admin(user)
+        st.write("")
+        _polls(user)
+    with t5:
+        _notices(user)
+        st.write("")
+        _reports(user)
 
     st.caption("데이터는 MongoDB Atlas의 sj_active DB에만 저장됩니다. 공개 저장소에 백업 JSON을 올리지 마세요.")
