@@ -578,6 +578,15 @@ def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
         return empty("🏇", "이번 달 기록이 아직 없어요. 첫 주자가 되어보세요!")
     leader = max((logic.to_float(r.get("km"), 0) or 0) for r in rows) or 1.0
     lanes = []
+    used: set[str] = set()
+
+    def _character(uid) -> str:
+        """한 화면에서 서로 다른 캐릭터가 보이도록, 겹치면 다음 캐릭터로 밀어준다."""
+        ch = runner_character(uid)
+        if ch in used:
+            ch = next((c for c in RUNNER_CHARACTERS if c not in used), ch)
+        used.add(ch)
+        return ch
     for idx, r in enumerate(rows[:limit], start=1):
         km = logic.to_float(r.get("km"), 0) or 0
         pct = max(5.0, min(95.0, km / leader * 100))
@@ -590,7 +599,7 @@ def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
             f'<div class="who"><span class="rk">{medal}</span>'
             f'<span class="nm">{esc(r.get("nickname", ""))}</span></div>'
             f'<div class="road"><span class="fin"></span>'
-            f'<i style="left:{pct:.1f}%">{runner_character(r.get("user_id", ""))}</i></div>'
+            f'<i style="left:{pct:.1f}%">{_character(r.get("user_id", ""))}</i></div>'
             f'<div class="km">{logic.fmt_km(km)}<small>km</small>'
             f'<em>{"선두" if gap <= 0.05 else "+" + logic.fmt_km(gap)}</em></div>'
             f"</div>"

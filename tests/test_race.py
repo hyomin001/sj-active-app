@@ -54,3 +54,17 @@ def test_race_track_limits_rows():
     rows = [{"user_id": f"u{i}", "nickname": f"러너{i}", "km": 30 - i, "rank": i} for i in range(1, 21)]
     html = ui.race_track(rows, limit=10)
     assert html.count('class="sj-lane"') + html.count('class="sj-lane me"') == 10
+
+
+def test_race_track_characters_do_not_repeat_in_one_screen():
+    import re
+    rows = [
+        {"user_id": "6a1f0c2b8e4d5f6a7b8c9d0e", "nickname": "A", "km": 12.0, "rank": 1},
+        {"user_id": "6a1f0c2b8e4d5f6a7b8c9d0f", "nickname": "B", "km": 9.0, "rank": 2},
+        {"user_id": "6a1f0c2b8e4d5f6a7b8c9d10", "nickname": "C", "km": 4.5, "rank": 3},
+        {"user_id": "6a1f0c2b8e4d5f6a7b8c9d11", "nickname": "D", "km": 2.0, "rank": 4},
+    ]
+    html = ui.race_track(rows, me_id="u1")
+    chars = re.findall(r'left:[\d.]+%">([^<]+)<', html)
+    assert len(chars) == 4
+    assert len(set(chars)) == 4
