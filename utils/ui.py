@@ -245,6 +245,30 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
 .sj-post .foot{ font-size:11px; color:var(--muted); display:flex; gap:10px; }
 .sj-comment{ font-size:12px; background:#0F1619; border-radius:10px; padding:7px 9px; margin-top:6px; }
 
+/* ---------- 개인 레이스 트랙 (이번 달 누적거리) ---------- */
+.sj-race{ display:flex; flex-direction:column; gap:7px; }
+.sj-lane{ display:flex; align-items:center; gap:9px; padding:7px 10px; border-radius:14px;
+  border:1px solid var(--line); background:#11181C; }
+.sj-lane.me{ border-color:rgba(182,255,59,.45); background:rgba(182,255,59,.06); }
+.sj-lane .who{ flex:0 0 116px; display:flex; align-items:center; gap:5px; font-size:11.5px; font-weight:800;
+  white-space:nowrap; overflow:hidden; }
+.sj-lane .who .rk{ font-size:11px; font-weight:900; color:var(--muted); min-width:17px; }
+.sj-lane .who .nm{ overflow:hidden; text-overflow:ellipsis; }
+.sj-lane .road{ position:relative; flex:1 1 auto; height:24px; border-radius:999px; min-width:54px;
+  background: repeating-linear-gradient(90deg, rgba(255,255,255,.10) 0 2px, transparent 2px 30px), #0E1518;
+  box-shadow: inset 0 1px 3px rgba(0,0,0,.55); }
+.sj-lane .road .fin{ position:absolute; right:-1px; top:-3px; bottom:-3px; width:3px; border-radius:2px;
+  background: repeating-linear-gradient(180deg, #F2F5EF 0 4px, #0A0D10 4px 8px); }
+.sj-lane .road i{ position:absolute; top:50%; transform:translate(-50%,-50%); font-size:17px; font-style:normal;
+  filter: drop-shadow(0 2px 4px rgba(0,0,0,.65)); }
+.sj-lane .km{ flex:0 0 46px; text-align:right; font-weight:900; font-size:12px; line-height:1.15; }
+.sj-lane .km em{ display:block; font-style:normal; font-size:9.5px; color:var(--muted); font-weight:700; }
+@media (max-width:480px){
+  .sj-lane{ gap:6px; padding:6px 8px; }
+  .sj-lane .who{ flex-basis:88px; font-size:10.5px; }
+  .sj-lane .km{ flex-basis:40px; font-size:11px; }
+}
+
 /* ---------- 폼/입력 폭 ---------- */
 div[data-testid="stHorizontalBlock"]{ align-items:flex-start !important; width:100% !important; gap:.5rem !important; }
 div[data-testid="stHorizontalBlock"] > div[data-testid="column"]{ min-width:0 !important; }
@@ -526,3 +550,45 @@ def duel_card(rival: dict, my_nick: str) -> str:
   </div>
 </div>
 """
+
+
+# ---------------------------------------------------------------- 개인 레이스 트랙
+RUNNER_CHARACTERS = ["🏇", "🐎", "🦄", "🐴", "🐆", "🐇", "🦌", "🐕", "🐈", "🐢"]
+
+
+def runner_character(user_id) -> str:
+    """회원마다 늘 같은 캐릭터(이모지)를 쓰도록 user_id로 고정 배정한다."""
+    uid = str(user_id or "")
+    h = sum((i + 1) * ord(ch) for i, ch in enumerate(uid)) if uid else 0
+    return RUNNER_CHARACTERS[h % len(RUNNER_CHARACTERS)]
+
+
+def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
+    """이번 달 누적거리를 경주 트랙으로 그린다.
+
+    rows: [{"user_id","nickname","km","rank"}, ...] (km 내림차순)
+    1위를 결승선으로 삼아 각자 캐릭터가 실제로 달리고 있는 위치에 놓인다.
+    """
+    if not rows:
+        return empty("🏇", "이번 달 기록이 아직 없어요. 첫 주자가 되어보세요!")
+    leader = max((logic.to_float(r.get("km"), 0) or 0) for r in rows) or 1.0
+    lanes = []
+    for idx, r in enumerate(rows[:limit], start=1):
+        km = logic.to_float(r.get("km"), 0) or 0
+        pct = max(5.0, min(95.0, km / leader * 100))
+        rank = r.get("rank") or idx
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, str(rank))
+        gap = leader - km
+        me = " me" if me_id and str(r.get("user_id")) == str(me_id) else ""
+        lane = (
+            f'<div class="sj-lane{me}">'
+            f'<div class="who"><span class="rk">{medal}</span>'
+            f'<span class="nm">{esc(r.get("nickname", ""))}</span></div>'
+            f'<div class="road"><span class="fin"></span>'
+            f'<i style="left:{pct:.1f}%">{runner_character(r.get("user_id", ""))}</i></div>'
+            f'<div class="km">{logic.fmt_km(km)}'
+            f'<em>{"선두" if gap <= 0.05 else "+" + logic.fmt_km(gap)}</em></div>'
+            f"</div>"
+        )
+        lanes.append(lane)
+    return f'<div class="sj-race">{"".join(lanes)}</div>'

@@ -5,7 +5,7 @@ import datetime as dt
 import streamlit as st
 
 from utils import db, logic, ui
-from utils.constants import COURSES, DEPT_COLORS, DEPT_ICONS, MISSION_BY_ID, course_map_url
+from utils.constants import COURSES, MISSION_BY_ID, course_map_url
 from utils.flash import flash
 
 
@@ -18,25 +18,6 @@ def _greeting() -> str:
     if h < 18:
         return "오늘도 달려볼까요"
     return "수고 많은 하루였어요"
-
-
-def _dept_bars(depts: list[dict]) -> str:
-    if not depts:
-        return ui.empty("🏁", "이번 달 기록이 아직 없어요. 첫 달리기의 주인공이 되어보세요!")
-    top = max(d["km"] for d in depts) or 1
-    rows = []
-    for d in depts:
-        color = DEPT_COLORS.get(d["department"], "#B6FF3B")
-        pct = d["km"] / top * 100
-        rows.append(f"""
-<div style="margin-bottom:9px">
-  <div class="sj-row" style="margin-bottom:4px">
-    <span style="font-size:12.5px;font-weight:800">{DEPT_ICONS.get(d['department'],'🏃')} {ui.esc(d['department'])}</span>
-    <span style="font-size:12px;font-weight:900">{logic.fmt_km(d['km'])}km</span>
-  </div>
-  <div class="sj-bar"><i style="width:{pct:.1f}%;background:linear-gradient(90deg,{color},{color}99)"></i></div>
-</div>""")
-    return "".join(rows)
 
 
 def _mission_block(user: dict):
@@ -169,9 +150,10 @@ def render(user: dict):
                f"· 이번 달 {summary['run_count_month']}회 기록 · 멤버 {summary['members']}명 (접속 {summary['active']}명)")
     st.write("")
 
-    # ---- 팀 대항전 ----
-    ui.md(ui.section("⚔️ 부서별 누적거리 대항전", "이번 달 부서 합산", right='<span class="sj-chip cyan">TOP 5</span>'))
-    ui.md(f'<div class="sj-card">{_dept_bars(summary["depts"][:6])}</div>')
+    # ---- 개인 레이스 트랙 ----
+    ui.md(ui.section("🏇 이번 달 개인 레이스", "부서 대항 대신 개인 누적 거리 순위 · 1위가 결승선",
+                     right='<span class="sj-chip volt">TOP 10</span>'))
+    ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), uid)}</div>')
 
     # ---- 오늘의 미션 ----
     ui.md(ui.section("🎰 오늘의 랜덤 미션", "하루 1회 · 완료하면 +60 EXP / +30P"))

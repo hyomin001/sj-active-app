@@ -9,8 +9,6 @@ from utils.constants import (
     BADGE_BY_ID,
     BADGE_CATEGORIES,
     COURSES,
-    DEPT_COLORS,
-    DEPT_ICONS,
     course_map_url,
 )
 from utils.flash import flash
@@ -32,33 +30,9 @@ def _challenge_tab(user: dict):
     st.caption(f"남은 {left}일 · 하루 {logic.fmt_km(cp['remaining'] / max(1, left))}km씩 · "
                f"이번 달 {summary['run_count_month']}회 · {summary['members']}명 참여")
 
-    ui.md(ui.section("⚔️ 부서별 대항전", "이번 달 부서 합산 거리"))
-    depts = summary["depts"]
-    if not depts:
-        ui.md(ui.empty("🏁", "이번 달 기록이 아직 없어요."))
-    else:
-        top = depts[0]["km"] or 1
-        for i, d in enumerate(depts):
-            color = DEPT_COLORS.get(d["department"], "#B6FF3B")
-            crown = "👑 " if i == 0 and d["km"] > 0 else ""
-            ui.md(f"""
-<div style="margin-bottom:10px">
-  <div class="sj-row" style="margin-bottom:4px">
-    <span style="font-size:13px;font-weight:900">{crown}{DEPT_ICONS.get(d['department'],'🏃')} {ui.esc(d['department'])}
-      <span class="sj-muted" style="font-size:10.5px">· {d['members']}명</span></span>
-    <span style="font-size:13px;font-weight:900">{logic.fmt_km(d['km'])}km</span>
-  </div>
-  <div class="sj-bar"><i style="width:{d['km']/top*100:.1f}%;background:linear-gradient(90deg,{color},{color}88)"></i></div>
-</div>""")
-
-    ui.md(ui.section("🏃 이번 달 거리 TOP 5", ""))
-    rows = db.ranking_month_distance(limit=5)
-    if rows:
-        ui.md('<div class="sj-list">' + "".join(
-            ui.leader_row(r["rank"], r["nickname"], r["department"], f'{logic.fmt_km(r["km"])}<span style="font-size:10px">km</span>',
-                          is_me=r["user_id"] == user["id"]) for r in rows) + "</div>")
-    else:
-        st.caption("이번 달 기록이 없어요.")
+    ui.md(ui.section("🏇 이번 달 개인 레이스", "개인 누적 거리 순위 · 1위가 결승선",
+                     right='<span class="sj-chip volt">TOP 10</span>'))
+    ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), user["id"])}</div>')
 
     mvp = db.weekly_mvp()
     if mvp:

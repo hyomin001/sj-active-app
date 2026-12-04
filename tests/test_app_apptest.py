@@ -134,3 +134,21 @@ def test_chat_page_renders_bubble_without_leaking_tags(seeded):
     # 날 것의 태그가 본문 텍스트로 새어나오면 안 된다(줄 시작이 태그가 아닌 <span/div 텍스트)
     for line in joined.splitlines():
         assert not line.startswith("<div class=\"sj-bubble\"><span"), line
+
+
+def test_home_and_club_show_individual_race_track(seeded):
+    """부서 대항 대신 개인 레이스 트랙이 홈·클럽에 그려져야 한다."""
+    from streamlit.testing.v1 import AppTest
+
+    admin, _mate = seeded
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=90)
+    at.session_state["user"] = admin
+    for page in ["home", "club"]:
+        at.session_state["page"] = page
+        at.run()
+        assert not at.exception, f"{page}: {at.exception}"
+        joined = "\n".join(_html_markdowns(at))
+        assert 'class="sj-race"' in joined, f"{page}: 레이스 트랙 없음"
+        assert 'class="sj-lane' in joined
+        assert "부서별" not in joined, f"{page}: 부서 대항전이 남아 있음"
+        assert "<pre" not in joined.lower()
