@@ -196,7 +196,7 @@ def _badge_tab(user: dict):
 # ---------------------------------------------------------------- 코스
 def _course_tab(user: dict):
     ui.md(ui.section("🗺️ 번개 코스 추천", "수원(집) · 오산(회사) 근처 검증 코스"))
-    area = st.radio("지역", ["전체", "수원", "오산"], horizontal=True, key="course_area")
+    area = st.radio("지역", ["전체", "수원", "오산", "동탄"], horizontal=True, key="course_area")
     courses = [c for c in COURSES if area == "전체" or c["area"] == area]
     for c in sorted(courses, key=lambda x: x["km"]):
         level_cls = {"쉬움": "volt", "보통": "gold", "어려움": "coral"}.get(c["level"], "")
