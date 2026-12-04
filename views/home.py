@@ -208,7 +208,7 @@ def render(user: dict):
 
     # ---- 오늘의 추천 코스 ----
     course = COURSES[logic.now_kst().toordinal() % len(COURSES)]
-    ui.md(ui.section("🗺️ 오늘의 추천 코스", "수원 · 오산"))
+    ui.md(ui.section("🗺️ 오늘의 추천 코스", "수원 · 오산 · 동탄"))
     ui.md(f"""
 <div class="sj-card">
   <div class="sj-row">
