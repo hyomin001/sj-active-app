@@ -169,9 +169,12 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
   div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{ gap: 1px !important; }
   div[class*="st-key-mainnav"] .stButton > button{
     min-height: 44px !important; font-size: 9.5px !important; border-radius: 11px !important;
-    padding: 2px 0 !important; letter-spacing: -.2px !important; white-space: normal !important;
+    padding: 2px 1px !important; letter-spacing: -.2px !important; white-space: normal !important;
   }
-  div[class*="st-key-mainnav"] .stButton > button p{ font-size: 9.5px !important; line-height: 1.05 !important; }
+  div[class*="st-key-mainnav"] .stButton > button p{
+    font-size: 9.5px !important; line-height: 1.05 !important; text-align: center !important;
+    white-space: normal !important; word-break: keep-all !important; overflow-wrap: normal !important;
+  }
 }
 
 /* ---------- 카드/공통 ---------- */
