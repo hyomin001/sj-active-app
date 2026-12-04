@@ -5,23 +5,88 @@
 - 로그인 시 무작위 토큰을 발급하고, DB에는 SHA-256 해시와 만료시각만 저장한다.
 - 브라우저 쿠키는 extra-streamlit-components의 CookieManager로 심는다.
   (Streamlit 컴포넌트는 앱과 같은 오리진에서 서빙되므로 1st-party 쿠키로 동작한다.)
+- 중요한 점: 로그인/로그아웃 직후 st.rerun()을 부르면 그 런에서 만든 컴포넌트가
+  화면에 붙기 전에 사라져 쿠키가 기록되지 않는다. 그래서 쓰기 작업은 세션에 예약만 해 두고
+  다음 런의 시작(flush_pending)에서 실제로 기록한다.
 - 읽기는 요청 헤더의 쿠키(st.context.cookies)를 먼저 보고, 없으면 컴포넌트에서 읽는다.
 """
 from __future__ import annotations
 
+import datetime as dt
+import uuid
+
 import streamlit as st
+import streamlit.components.v1 as components
 
 from utils import db
 
+_CM_CACHE_KEY = "_sj_cm_cache"
+_RUN_ID_KEY = "_sj_run_id"
+_SET_KEY = "_sj_cookie_set"
+_DELETE_KEY = "_sj_cookie_delete"
+
+
+def begin_run() -> None:
+    """런마다 컴포넌트 캐시를 새로 쓰도록 런 ID를 갱신한다."""
+    st.session_state[_RUN_ID_KEY] = uuid.uuid4().hex
+
 
 def cookie_manager():
-    """CookieManager 인스턴스. 패키지가 없으면 None(로그인 유지는 조용히 생략)."""
+    """이번 런에서 한 번만 만드는 CookieManager. 패키지가 없으면 None."""
+    run_id = st.session_state.get(_RUN_ID_KEY)
+    cached = st.session_state.get(_CM_CACHE_KEY)
+    if cached and run_id and cached.get("run") == run_id:
+        return cached.get("cm")
+    cm = None
     try:
         from extra_streamlit_components import CookieManager
 
-        return CookieManager(key="sj_cookie_manager")
+        cm = CookieManager(key="sj_cookie_manager")
     except Exception:
+        cm = None
+    st.session_state[_CM_CACHE_KEY] = {"run": run_id, "cm": cm}
+    return cm
+
+
+def _cookie_js(token: str, max_age_sec: int) -> str:
+    """components.html 폴백용: 앱과 같은 오리진의 document.cookie에 직접 기록한다."""
+    value = (f"{db.SESSION_COOKIE}={token}; path=/; max-age={int(max_age_sec)}; SameSite=Lax"
+             if token else f"{db.SESSION_COOKIE}=; path=/; max-age=0; SameSite=Lax")
+    return (
+        "<script>(function(){var c=" + repr(value) + ";"
+        "try{document.cookie=c;}catch(e){}"
+        "try{if(window.parent&&window.parent!==window){window.parent.document.cookie=c;}}catch(e){}"
+        "})();</script>"
+    )
+
+
+def flush_pending():
+    """예약된 쿠키 쓰기(저장/삭제)를 이번 런에서 실행한다. 만든 매니저를 돌려준다."""
+    set_action = st.session_state.pop(_SET_KEY, None)
+    delete_action = st.session_state.pop(_DELETE_KEY, None)
+    if not set_action and not delete_action:
         return None
+    cm = cookie_manager()
+    token, max_age, expires_at = "", 0, None
+    if set_action:
+        token, expires_at = set_action
+        try:
+            max_age = max(0, int((expires_at - dt.datetime.now()).total_seconds()))
+        except Exception:
+            max_age = 0
+    try:
+        if cm is not None:
+            if delete_action:
+                cm.delete(db.SESSION_COOKIE)
+            if set_action:
+                cm.set(db.SESSION_COOKIE, token, path="/", expires_at=expires_at, same_site="lax")
+    except Exception:
+        pass
+    try:
+        components.html(_cookie_js(token, max_age), height=0)
+    except Exception:
+        pass
+    return cm
 
 
 def stored_token() -> str:
@@ -43,24 +108,14 @@ def stored_token() -> str:
 
 
 def save(token: str, expires_at) -> None:
-    """브라우저에 세션 쿠키를 심는다(만료는 DB 세션과 같은 시각)."""
-    try:
-        cm = cookie_manager()
-        if cm is None:
-            return
-        cm.set(db.SESSION_COOKIE, token, path="/", expires_at=expires_at, same_site="lax")
-    except Exception:
-        pass
+    """브라우저에 세션 쿠키를 심도록 예약한다(다음 런 시작에 기록)."""
+    st.session_state[_SET_KEY] = (token, expires_at)
+    st.session_state.pop(_DELETE_KEY, None)
 
 
 def clear() -> None:
-    try:
-        cm = cookie_manager()
-        if cm is None:
-            return
-        cm.delete(db.SESSION_COOKIE)
-    except Exception:
-        pass
+    st.session_state[_DELETE_KEY] = True
+    st.session_state.pop(_SET_KEY, None)
 
 
 def current_token() -> str:
@@ -68,7 +123,7 @@ def current_token() -> str:
 
 
 def start(user: dict) -> None:
-    """로그인 성공 시 새 세션을 만들고 쿠키를 심는다."""
+    """로그인 성공 시 새 세션을 만들고 쿠키 기록을 예약한다."""
     token, expires_at = db.create_session(user["id"])
     st.session_state["session_token"] = token
     save(token, expires_at)
@@ -90,7 +145,7 @@ def restore() -> bool:
 
 
 def end() -> None:
-    """로그아웃: DB 토큰 폐기 + 쿠키 삭제 + 세션 정리."""
+    """로그아웃: DB 토큰 폐기 + 쿠키 삭제 예약 + 세션 정리."""
     db.revoke_session(current_token())
     clear()
     st.session_state.pop("session_token", None)

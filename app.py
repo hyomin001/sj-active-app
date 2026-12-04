@@ -27,6 +27,8 @@ def _boot():
 
 def _auth_screen():
     show_flashes()
+    if session.stored_token():
+        st.info("이 기기의 이전 로그인 세션이 만료됐어요. 다시 로그인해주세요.")
     ui.md("""
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
@@ -194,12 +196,16 @@ def render_app(user: dict):
 
 
 def main():
+    session.begin_run()
     try:
         _boot()
     except Exception as exc:
         st.error("데이터베이스에 연결하지 못했어요. Streamlit Secrets의 MONGO_URI / MONGO_DB_NAME 을 확인해주세요.")
         st.code(str(exc))
         st.stop()
+
+    # 로그인/로그아웃 때 예약된 쿠키 쓰기를 이번 렌더에서 실제로 실행한다
+    session.flush_pending()
 
     if not st.session_state.get("user"):
         # 쿠키 세션이 있으면 자동 로그인(새로고침·모바일 탭 전환 대응)
