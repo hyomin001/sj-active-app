@@ -151,6 +151,7 @@ def end() -> None:
     st.session_state.pop("session_token", None)
     st.session_state.pop("user", None)
     st.session_state["page"] = "home"
+    st.session_state["_sj_suppress_expired_notice"] = True
 
 
 def end_all(user_id) -> None:
@@ -160,3 +161,4 @@ def end_all(user_id) -> None:
     st.session_state.pop("session_token", None)
     st.session_state.pop("user", None)
     st.session_state["page"] = "home"
+    st.session_state["_sj_suppress_expired_notice"] = True

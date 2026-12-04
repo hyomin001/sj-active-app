@@ -27,21 +27,9 @@ def _boot():
 
 def _auth_screen():
     show_flashes()
-    if session.stored_token():
+    just_logged_out = st.session_state.pop("_sj_suppress_expired_notice", False)
+    if not just_logged_out and session.stored_token():
         st.info("이 기기의 이전 로그인 세션이 만료됐어요. 다시 로그인해주세요.")
-    with st.expander("🔎 자동 로그인 진단"):
-        try:
-            ctx = sorted(st.context.cookies.keys())
-        except Exception as exc:
-            ctx = [f"ERR {type(exc).__name__}"]
-        try:
-            cm = session.cookie_manager()
-            comp = sorted((cm.get_all() or {}).keys()) if cm else ["패키지 없음"]
-        except Exception as exc:
-            comp = [f"ERR {type(exc).__name__}"]
-        st.caption(f"요청 쿠키 이름: {ctx}")
-        st.caption(f"컴포넌트 쿠키 이름: {comp}")
-        st.caption(f"저장된 토큰: {'있음' if session.stored_token() else '없음'}")
     ui.md("""
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
