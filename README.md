@@ -104,6 +104,12 @@ Streamlit Cloud(`share.streamlit.io`)에 바로 배포할 수 있는 단일 앱�
 - 로그인·회원가입·비밀번호 재설정, 러닝 기록 저장/삭제, 미션 가챠·출석, 일정·투표·대회 등록, 사진 업로드,
   톡방 전송, 라이벌 수락/지목, 관리자 기록 수정·삭제·사진 정리 같은 핵심 저장 구간에는 `st.spinner`도 함께 넣었습니다
 
+### 4-5) 📱 모바일 하단 내비게이션 좌우 스크롤 (v2.4.1)
+- 폭 390px 실기기에서 하단 바가 5개 탭만 보이고 `클럽 · MY`가 우측 하단 `< Manage app` 플로팅 버튼에 가려지던 문제 수정
+- 원인: 탭 컬럼이 `flex: 1 1 0`으로 줄어들어 `scrollWidth == clientWidth`가 되면서 `overflow-x: auto`가 아무 일도 하지 않았고(그래서 손가락 드래그도 안 됨), 내비 오른쪽 끝에 플로팅 버튼 자리가 없었습니다
+- 모바일(≤768px)에서 탭 폭을 60px로 고정하고 `overflow-x: auto` + `touch-action: pan-x` + `-webkit-overflow-scrolling: touch` + `overscroll-behavior-x: contain`으로 **손가락 좌우 드래그**가 되게 했습니다
+- 오른쪽 끝에 **168px 여백**을 두어 끝까지 밀었을 때 마지막 탭(`MY`)이 `< Manage app` 버튼에 절대 가려지지 않습니다 (데스크톱은 기존처럼 8탭 같은 폭)
+
 ### 2-1) 🃏 나의 러닝 카드 (v2.4.0)
 - [🏃 러닝] → [🃏 러닝 카드]에서 기록 한 건을 골라 **나의 러닝 카드**(1080×1920 PNG)를 만들고 바로 저장
 - 거리·시간·페이스·칼로리(추정, 65kg 기준)·레벨·이번 달 누적·연속 기록을 한 장에 담은 입체형 카드 (Noto Sans KR Black 타이포, 유리 광택 패널)
@@ -134,7 +140,7 @@ sj-active-app/
 │   ├── loading.py              # 전역 로딩 오버레이(높이 0 컴포넌트 + parent DOM 감시)
 │   └── flash.py                # 화면 전환 후 1회 알림
 ├── assets/fonts/               # NanumGothic Regular/Bold (카드 렌더링용, 레포 포함)
-├── tests/                      # pytest 155개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·도움말·로딩 UI·렌더링)
+├── tests/                      # pytest 161개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·도움말·로딩 UI·모바일 내비·렌더링)
 ├── docs/hyomin-landing-snippet.html  # hyomin-landing 4번째 카드 스니펫
 ├── .streamlit/config.toml      # 다크 테마
 ├── .streamlit/secrets.toml.example
@@ -206,8 +212,10 @@ streamlit run app.py
 
 ```bash
 python -m pytest tests -q
-# 155 passed
+# 161 passed
 ```
+
+- `tests/test_mobile_nav.py` — 모바일 하단 내비 CSS(탭 고정폭·가로 스크롤·터치 드래그·`Manage app` 여백)와 8개 탭 렌더 검증
 
 - `tests/test_logic.py` — 페이스/시간 변환, 레벨 곡선(총 52,470 EXP), 스트릭, 챌린지, N빵 정산, 라이벌 판정, 랭킹 동점 처리
 - `tests/test_badges.py` — 뱃지 52종 카탈로그·획득 판정(경계값, 페이스 없음, 중복 지급 방지)
@@ -236,7 +244,7 @@ python -m pytest tests -q
 
 ## 🛠 기술 스택
 
-- Python 3.12 / **Streamlit 1.41.1 (고정)** — 155개 테스트와 AppTest 화면 검증을 이 버전에서 통과해 배포 환경도 같은 버전으로 고정했습니다(버전이 바뀌면 중첩 expander·컴포넌트 동작이 달라질 수 있음).
+- Python 3.12 / **Streamlit 1.41.1 (고정)** — 161개 테스트와 AppTest 화면 검증을 이 버전에서 통과해 배포 환경도 같은 버전으로 고정했습니다(버전이 바뀌면 중첩 expander·컴포넌트 동작이 달라질 수 있음).
 - `extra-streamlit-components` (CookieManager) — 로그인 유지 쿠키- MongoDB Atlas (`pymongo`, `dnspython`)
 - Pillow (이미지 리사이즈·카드 렌더링)
 - 표준 라이브러리만으로 구현한 PBKDF2 인증 (별도 C 확장 불필요)

@@ -164,16 +164,31 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
   .sj-me{ width: 52px; height: 52px; font-size: 20px; }
   div[class*="st-key-mainnav"]{
     bottom: 6px !important; width: calc(100vw - 10px) !important;
-    padding: 4px !important; border-radius: 16px !important;
+    padding: 4px !important; border-radius: 16px !important; overflow: visible !important;
   }
-  div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{ gap: 1px !important; }
+  /* 모바일: 탭 8개를 한 줄에 욱여넣어 줄이면(flex: 1 1 0) scrollWidth == clientWidth 가 되어
+     overflow-x: auto 가 아무 일도 하지 않는다 — 그래서 손가락 드래그가 먹히지 않았다.
+     탭 폭을 고정하고(flex: 0 0 60px) 가로 스크롤 컨테이너로 만든다. */
+  div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]{
+    flex-wrap: nowrap !important; justify-content: flex-start !important;
+    gap: 2px !important; overflow-x: auto !important; overflow-y: hidden !important;
+    -webkit-overflow-scrolling: touch !important; touch-action: pan-x !important;
+    overscroll-behavior-x: contain !important; scrollbar-width: none !important;
+    padding: 0 168px 0 0 !important;  /* 우측 하단 < Manage app 플로팅 버튼이 마지막 탭을 덮지 않게 */
+  }
+  div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{
+    display: none !important; height: 0 !important;
+  }
+  div[class*="st-key-mainnav"] div[data-testid="stColumn"]{
+    flex: 0 0 60px !important; width: 60px !important; min-width: 60px !important; max-width: 60px !important;
+  }
   div[class*="st-key-mainnav"] .stButton > button{
-    min-height: 44px !important; font-size: 9.5px !important; border-radius: 11px !important;
-    padding: 2px 1px !important; letter-spacing: -.2px !important; white-space: normal !important;
+    min-height: 46px !important; font-size: 9.5px !important; border-radius: 11px !important;
+    padding: 2px 1px !important; letter-spacing: -.2px !important; white-space: nowrap !important;
   }
   div[class*="st-key-mainnav"] .stButton > button p{
-    font-size: 9.5px !important; line-height: 1.05 !important; text-align: center !important;
-    white-space: normal !important; word-break: keep-all !important; overflow-wrap: normal !important;
+    font-size: 9.5px !important; line-height: 1.1 !important; text-align: center !important;
+    white-space: nowrap !important; word-break: keep-all !important; overflow-wrap: normal !important;
   }
 }
 
