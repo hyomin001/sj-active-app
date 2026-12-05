@@ -208,8 +208,9 @@ def test_dday_ticker_single_item_is_static_and_escapes():
 def test_help_guide_and_welcome_banner_are_clean_html():
     guide = ui.clean_html(ui.help_guide())
     _assert_safe(guide, "help_guide")
-    assert guide.count('class="sj-help-step"') == 4
-    for keyword in ["러닝 기록", "미션", "라이벌", "대회", "톡방", "갤러리"]:
+    assert guide.count('class="sj-help-step"') == 5
+    for keyword in ["러닝 기록", "미션", "라이벌", "대회", "톡방", "갤러리", "나의 러닝 카드",
+                    "엘리트", "패스트", "템포", "리커버리", "힐링"]:
         assert keyword in guide
     banner = ui.clean_html(ui.welcome_banner())
     _assert_safe(banner, "welcome_banner")
@@ -283,7 +284,7 @@ def test_help_button_opens_and_closes_guide(app_db):
     at.button(key="help_toggle").click().run()
     assert not at.exception, at.exception
     joined = "\n".join(_html_markdowns(at))
-    assert 'class="sj-help"' in joined and joined.count('class="sj-help-step"') == 4
+    assert 'class="sj-help"' in joined and joined.count('class="sj-help-step"') == 5
     assert at.button(key="help_toggle").label.startswith("✕")
 
     at.button(key="help_toggle").click().run()

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""러닝 기록 · 랭킹 · 인스타 스토리 카드 · 14주 히트맵."""
+"""러닝 기록 · 랭킹 · 나의 러닝 카드 · 14주 히트맵."""
 import datetime as dt
 
 import streamlit as st
@@ -125,27 +125,30 @@ def _record_form(user: dict):
 def _card_maker(user: dict):
     runs = db.my_runs(user["id"], limit=40)
     if not runs:
-        ui.md(ui.empty("🖼️", "카드로 만들 기록이 아직 없어요."))
+        ui.md(ui.empty("🃏", "나의 러닝 카드로 만들 기록이 아직 없어요."))
         return
     options = {f'{r["date"]} · {logic.fmt_km(r["distance_km"])}km · {logic.fmt_pace(r.get("pace_sec"))}/km': r
                for r in runs}
-    label = st.selectbox("카드로 만들 기록", list(options.keys()), key="card_run_pick")
+    label = st.selectbox("나의 러닝 카드로 만들 기록", list(options.keys()), key="card_run_pick")
     run = options[label]
-    cache_key = f"story_card_{run['_id']}"
-    if st.button("🃏 카드 생성", key="make_story_card", type="primary", use_container_width=True):
+    theme = card.pace_theme(run.get("pace_sec"))
+    st.caption(f"이 기록의 카드 테마 · {theme['name']} ({theme['ko']}) · {theme['range']}")
+    cache_key = f"run_card_{run['_id']}"
+    if st.button("🃏 나의 러닝 카드 만들기", key="make_story_card", type="primary", use_container_width=True):
         prog = db.get_progress(user["id"])
         month_km = sum(logic.to_float(r.get("distance_km"), 0) or 0
                        for r in runs if logic.in_month(r["date"]))
         streak = logic.streak_from_dates([r["date"] for r in runs])
-        with st.spinner("스토리 카드를 만들고 있어요..."):
+        with st.spinner("나의 러닝 카드를 만들고 있어요..."):
             st.session_state[cache_key] = card.generate_story_card(run, user, prog, month_km, streak)
     if st.session_state.get(cache_key):
         png = st.session_state[cache_key]
         st.image(png, use_container_width=True)
-        st.download_button("⬇️ 1080x1920 스토리 카드 저장", data=png,
+        st.download_button("⬇️ 나의 러닝 카드 저장 (1080×1920)", data=png,
                            file_name=f"sjactive_{run['date']}_{run['distance_km']}km.png",
                            mime="image/png", use_container_width=True, type="primary")
-        st.caption("인스타 스토리에 올리면 딱 맞는 1080x1920 크기예요.")
+        st.caption("페이스에 따라 5가지 테마(3분대 엘리트 · 4분대 패스트 · 5분대 템포 · "
+                   "6분대 리커버리 · 7분대 이상 힐링)가 자동으로 바뀌어요. 스토리·단톡방에 바로 올릴 수 있는 1080×1920 크기예요.")
 
 
 def render(user: dict):
@@ -167,7 +170,7 @@ def render(user: dict):
     labels = ["➕ 기록"]
     if feats.get("ranking", True):
         labels.append("🏆 랭킹")
-    labels += ["🃏 내 기록 · 카드", "🔥 히트맵"]
+    labels += ["🃏 러닝 카드", "🔥 히트맵"]
     tabs = st.tabs(labels)
     tab_log = tabs[0]
     idx = 1
@@ -199,7 +202,7 @@ def render(user: dict):
                 _rank_block(db.ranking_levels(), "level", uid, level=True)
 
     with tab_mine:
-        ui.md(ui.section("인스타 스토리 카드", "1080x1920 PNG로 바로 저장"))
+        ui.md(ui.section("나의 러닝 카드", "1080×1920 PNG · 페이스별 5가지 테마"))
         _card_maker(user)
         st.write("")
         runs = db.my_runs(uid, limit=60)
