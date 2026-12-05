@@ -52,6 +52,8 @@ def test_loader_debounce_and_safety_rules():
     # 실행이 끝난 뒤 짧게 유지하는 유예와 페이지 복귀 시 초기화
     assert "hideAt" in code
     assert "Escape" in code
+    # CSS 주입 함수를 실제로 '호출'해야 한다(호출 없이 참조만 하면 스타일 없는 맨 div가 노출됨)
+    assert "ensureStyle();" in code
 
 
 def test_loader_code_is_json_safe_and_single_script():

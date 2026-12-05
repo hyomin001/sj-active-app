@@ -70,7 +70,8 @@ _CONTROLLER = r"""
     (HOST.body||HOST.documentElement).appendChild(b);
     return b;
   }
-  var style=ensureStyle, box=ensureBox();
+  var style=ensureStyle();
+  var box=ensureBox();
   if(!box) return;
 
   var armedUntil=0, visible=false, runStart=0, hideAt=0, shownAt=0, lastHidden=0;
