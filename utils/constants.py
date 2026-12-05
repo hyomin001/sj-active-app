@@ -7,7 +7,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "SJ Active"
 APP_TAGLINE = "삼지전자 러닝 & 운동 동호회"
-APP_VERSION = "2.1.0"
+APP_VERSION = "2.2.0"
 DEFAULT_INVITE_CODE = "SJACTIVE"
 DEFAULT_CHALLENGE_TARGET_KM = 300.0
 
@@ -40,6 +40,8 @@ CHAT_ROOM_ICONS = {"전체톡": "💬", "번개모집톡": "⚡"}
 
 EVENT_TYPES = ["정기모임", "번개"]
 RSVP_OPTIONS = ["참석", "미정", "불참"]
+# 마라톤 대회 코스/종목 후보(직접 입력도 가능)
+MARATHON_DISTANCES = ["5km", "10km", "하프", "풀"]
 AFTERPARTY_OPTIONS = ["삼겹살", "고기", "치킨", "국밥", "뼈해장국", "소바", "회", "피자", "마라탕", "술 한잔", "없음(바로 해산)"]
 
 # ================= 레벨 / 등급 =================

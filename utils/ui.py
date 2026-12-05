@@ -324,6 +324,58 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
   .sj-lane .km{ flex-basis:40px; font-size:11px; }
 }
 
+/* ---------- 상단 대회 D-day 롤링 공지 ---------- */
+.sj-dd{ display:flex; align-items:center; gap:10px; margin:0 0 12px; padding:9px 12px;
+  border-radius:15px; border:1px solid rgba(56,225,255,.30); overflow:hidden;
+  background:linear-gradient(90deg, rgba(56,225,255,.14), rgba(182,255,59,.08)); }
+.sj-dd-flag{ font-size:16px; flex:0 0 auto; }
+.sj-dd-track{ position:relative; flex:1 1 auto; min-width:0; height:22px; overflow:hidden; }
+.sj-dd-it{ position:absolute; inset:0; display:flex; align-items:center; gap:6px; opacity:0;
+  font-size:13.5px; white-space:nowrap; overflow:hidden; }
+.sj-dd-it .tt{ font-weight:900; min-width:0; overflow:hidden; text-overflow:ellipsis; }
+.sj-dd-it .dd{ font-weight:900; color:#0B1206; background:var(--volt); border-radius:999px;
+  padding:1px 8px; font-size:11px; flex:0 0 auto; }
+.sj-dd-it .dd.today{ background:var(--coral); color:#2A0707; }
+.sj-dd-it .mm{ color:#B7C6CC; font-size:11.5px; flex:0 0 auto; }
+.sj-dd-dots{ display:flex; gap:4px; flex:0 0 auto; }
+.sj-dd-dots i{ width:5px; height:5px; border-radius:50%; background:rgba(255,255,255,.22); display:block; }
+.sj-dd:hover .sj-dd-it, .sj-dd:hover .sj-dd-dots i{ animation-play-state:paused !important; }
+.sj-dd.one .sj-dd-track{ height:auto; }
+.sj-dd.one .sj-dd-it{ position:static; opacity:1; }
+@media (max-width:768px){
+  .sj-dd{ padding:7px 10px; gap:7px; margin-bottom:10px; border-radius:13px; }
+  .sj-dd-it{ font-size:11.5px; gap:5px; }
+  .sj-dd-it .dd{ font-size:10px; padding:1px 6px; }
+  .sj-dd-it .mm{ font-size:9.5px; }
+  .sj-dd-dots{ display:none; }
+}
+
+/* ---------- 도움말 패널 / 웰컴 배너 ---------- */
+.sj-help{ border-radius:20px; padding:16px; margin:0 0 12px; border:1px solid rgba(182,255,59,.30);
+  background:linear-gradient(180deg, rgba(24,33,38,.98), rgba(17,24,28,.98)); }
+.sj-help-step{ display:flex; gap:11px; padding:11px 0; border-top:1px dashed var(--line); }
+.sj-help-step .n{ flex:0 0 30px; height:30px; border-radius:10px; display:flex; align-items:center;
+  justify-content:center; background:rgba(182,255,59,.14); color:var(--volt); font-weight:900; font-size:13px; }
+.sj-help-step .b{ flex:1; min-width:0; }
+.sj-help-step .h{ font-weight:900; font-size:14px; }
+.sj-help-step .d{ color:#C9D3CD; font-size:12.5px; line-height:1.5; margin-top:3px; }
+.sj-help-tip{ font-size:11.5px; color:var(--muted); margin-top:10px; }
+.sj-welcome{ display:flex; gap:11px; align-items:center; border-radius:18px; padding:13px 14px; margin:0 0 10px;
+  border:1px solid rgba(182,255,59,.35);
+  background:linear-gradient(135deg, rgba(182,255,59,.16), rgba(56,225,255,.07) 60%, rgba(19,26,30,.95)); }
+.sj-welcome .e{ font-size:24px; flex:0 0 auto; }
+.sj-welcome .h{ font-weight:900; font-size:14.5px; }
+.sj-welcome .d{ font-size:12px; color:#C9D3CD; margin-top:2px; }
+
+/* ---------- 대회 카드 ---------- */
+.sj-mara{ border-radius:20px; border:1px solid var(--line); padding:15px; margin-bottom:10px;
+  background:linear-gradient(160deg, rgba(56,225,255,.10), rgba(19,26,30,.96) 55%); }
+.sj-mara .d{ font-size:11px; color:var(--cyan); font-weight:900; letter-spacing:.06em; }
+.sj-mara .t{ font-size:17px; font-weight:900; margin:5px 0 5px; }
+.sj-mara .m{ font-size:12px; color:#C9D3CD; margin-top:4px; }
+.sj-mara .joined{ font-size:11.5px; color:var(--muted); margin-top:7px; }
+@media (max-width:768px){ .sj-mara{ padding:13px; border-radius:17px; } .sj-mara .t{ font-size:15.5px; } }
+
 /* ---------- 폼/입력 폭 ---------- */
 div[data-testid="stHorizontalBlock"]{ align-items:flex-start !important; width:100% !important; gap:.5rem !important; }
 div[data-testid="stHorizontalBlock"] > div[data-testid="column"]{ min-width:0 !important; }
@@ -471,6 +523,143 @@ def avatar(nickname: str, cls: str = "") -> str:
 
 def empty(icon: str, text: str) -> str:
     return f'<div class="sj-empty"><span class="e">{icon}</span>{esc(text)}</div>'
+
+
+def empty_action(icon: str, text: str, hint: str = "") -> str:
+    """빈 화면 안내: 큰 아이콘 + 한 줄 + 다음에 할 일 힌트."""
+    hint_html = f'<div class="sj-muted" style="font-size:11.5px;margin-top:7px">{esc(hint)}</div>' if hint else ""
+    return f'<div class="sj-empty"><span class="e">{icon}</span>{esc(text)}{hint_html}</div>'
+
+
+# ---------------------------------------------------------------- 상단 대회 D-day 공지
+def _ticker_item_html(item: dict) -> str:
+    today_cls = " today" if item.get("days") == 0 else ""
+    return (f'<div class="sj-dd-it"><span class="tt">{esc(item.get("title"))}</span>'
+            f'<span class="dd{today_cls}">{esc(item.get("dday"))}</span>'
+            f'<span class="mm">({esc(item.get("detail"))})</span></div>')
+
+
+def dday_ticker(items: list, seconds_per_item: float = 3.4) -> str:
+    """상단 대회 D-day 롤링 공지.
+
+    items: [logic.marathon_line(...), ...] — 예정 대회(가까운 순).
+    1건이면 고정 표시, 2건 이상이면 순수 CSS 애니메이션으로 번갈아 보여준다
+    (Streamlit 재실행 없이 브라우저에서 계속 돌고, 마우스를 올리면 잠깐 멈춘다).
+    """
+    items = [it for it in (items or []) if it and it.get("title")]
+    if not items:
+        return ""
+    head = '<div class="sj-dd-flag">🏁</div>'
+    if len(items) == 1:
+        return (f'<div class="sj-dd one">{head}<div class="sj-dd-track">'
+                f'{_ticker_item_html(items[0])}</div></div>')
+
+    n = len(items)
+    slice_pct = 100.0 / n
+    fade = min(4.0, slice_pct * 0.2)
+    css = ("<style>"
+           f"@keyframes sjddIt{{0%{{opacity:0;transform:translateY(7px)}}"
+           f"{fade:.2f}%{{opacity:1;transform:translateY(0)}}"
+           f"{slice_pct - fade:.2f}%{{opacity:1;transform:translateY(0)}}"
+           f"{slice_pct:.2f}%{{opacity:0;transform:translateY(-7px)}}"
+           f"100%{{opacity:0;transform:translateY(-7px)}}}}"
+           f"@keyframes sjddDot{{0%{{background:rgba(255,255,255,.22);transform:scale(1)}}"
+           f"{fade:.2f}%{{background:#B6FF3B;transform:scale(1.35)}}"
+           f"{slice_pct - fade:.2f}%{{background:#B6FF3B;transform:scale(1.35)}}"
+           f"{slice_pct:.2f}%{{background:rgba(255,255,255,.22);transform:scale(1)}}"
+           f"100%{{background:rgba(255,255,255,.22);transform:scale(1)}}}}</style>")
+    cycle = max(6.0, seconds_per_item * n)
+    step = cycle / n
+    rows, dots = [], []
+    for i, it in enumerate(items):
+        delay = i * step
+        today_cls = " today" if it.get("days") == 0 else ""
+        rows.append(
+            f'<div class="sj-dd-it" style="animation:sjddIt {cycle:.1f}s linear {delay:.1f}s infinite">'
+            f'<span class="tt">{esc(it.get("title"))}</span>'
+            f'<span class="dd{today_cls}">{esc(it.get("dday"))}</span>'
+            f'<span class="mm">({esc(it.get("detail"))})</span></div>')
+        dots.append(f'<i style="animation:sjddDot {cycle:.1f}s linear {delay:.1f}s infinite"></i>')
+    return (f'{css}<div class="sj-dd">{head}<div class="sj-dd-track">{"".join(rows)}</div>'
+            f'<div class="sj-dd-dots">{"".join(dots)}</div></div>')
+
+
+def help_guide() -> str:
+    """처음 온 동호회원용 도움말(모달 대신 상단에 펼쳐지는 패널)."""
+    steps = [
+        ("①", "🏃 오늘 러닝 기록 올리기",
+         "맨 아래 [🏃 러닝] → [➕ 기록]에서 거리와 시간만 넣으면 페이스는 자동 계산! "
+         "기록할 때마다 EXP·포인트가 쌓이고 하루 한 번 [📅 출석 체크]도 챙기면 좋아요. 레벨은 Lv.1~100, 뱃지는 52종이에요."),
+        ("②", "🎰 미션 가챠 & ⚔️ 1:1 라이벌",
+         "홈에서 [🎰 오늘의 미션 뽑기]를 누르면 하루 한 번 랜덤 미션(+60 EXP). "
+         "[⚔️ 클럽] → 라이벌에서 동료를 지목하면 이번 주(월~일) 누적 거리와 최고 페이스로 1:1 승부를 해요."),
+        ("③", "📅 정기런·번개 & 🏁 대회 일정",
+         "[📅 일정]에서 날짜·코스·뒤풀이를 한 번에 투표하고, [🏁 대회]에서 마라톤을 등록한 뒤 '나도 참가'를 눌러 보세요. "
+         "등록된 대회는 화면 맨 위에 D-3 처럼 자동으로 떠요."),
+        ("④", "💬 톡방 & 🎋 광장 & 📸 갤러리",
+         "[💬 톡방]은 실시간 대화, [🎋 광장]의 대나무숲은 익명 게시판, 칭찬 쪽지는 비밀 쪽지예요. "
+         "[📸 갤러리]에는 정모·번개 사진을 올려 함께한 순간을 남겨요."),
+    ]
+    body = "".join(
+        f'<div class="sj-help-step"><div class="n">{n}</div><div class="b">'
+        f'<div class="h">{title}</div><div class="d">{desc}</div></div></div>'
+        for n, title, desc in steps)
+    return f"""
+<div class="sj-help">
+  <div class="sj-row"><span class="sj-chip volt">❓ 도움말</span><span class="sj-muted" style="font-size:11.5px">1분이면 충분해요</span></div>
+  <div class="sj-h2" style="margin:10px 0 2px">SJ Active, 이렇게 쓰면 돼요</div>
+  <div class="sj-muted" style="font-size:12px">처음 온 동료도 오늘 바로 러닝 기록을 남길 수 있어요.</div>
+  {body}
+  <div class="sj-help-tip">💡 팁 · 기록은 하루 여러 번 올려도 되고, 사진·톡방·댓글에도 EXP가 붙어요. 막히면 운영진(관리자)에게 물어보세요.</div>
+</div>"""
+
+
+def welcome_banner() -> str:
+    return """
+<div class="sj-welcome">
+  <div class="e">👋</div>
+  <div style="flex:1;min-width:0">
+    <div class="h">처음이신가요? 1분이면 다 익혀요</div>
+    <div class="d">러닝 기록 · 미션 · 대회 · 톡방까지, 도움말에서 한 번에 볼 수 있어요.</div>
+  </div>
+</div>"""
+
+
+def marathon_card(m: dict, joined: bool = False) -> str:
+    """대회 일정 카드: D-day, 날짜, 종목, 접수 마감, 메모, 참가자."""
+    days = logic.dday_days(m.get("date"))
+    dd = logic.dday_label(days)
+    chip_cls = "coral" if days == 0 else ("volt" if (days or 0) > 0 else "")
+    dist = " · ".join([str(d) for d in (m.get("distances") or [])]) or "종목 미정"
+    deadline_html = ""
+    deadline = m.get("deadline") or ""
+    if deadline:
+        d_days = logic.dday_days(deadline)
+        label = "접수 마감 지남" if (d_days is not None and d_days < 0) else f"접수 마감 {logic.short_date(deadline)} · {logic.dday_label(d_days)}"
+        deadline_html = f'<div class="m">📮 {esc(label)}</div>'
+    memo_html = f'<div class="m">📝 {esc(m.get("memo"))}</div>' if m.get("memo") else ""
+    link_html = ""
+    url = m.get("url") or ""
+    if url.startswith("http://") or url.startswith("https://"):
+        link_html = f'<div class="m"><a href="{esc(url)}" target="_blank">🔗 접수 · 안내 링크 열기</a></div>'
+    people = [str(p.get("nickname", "")) for p in (m.get("participants") or []) if p.get("nickname")]
+    if people:
+        shown = ", ".join(people[:6]) + (f" 외 {len(people) - 6}명" if len(people) > 6 else "")
+        me_chip = ' <span class="sj-chip volt">나 포함</span>' if joined else ""
+        joined_html = (f'<div class="joined">🙋 참가 {len(people)}명 · {esc(shown)}'
+                       f'{me_chip}</div>')
+    else:
+        joined_html = '<div class="joined">🙋 아직 참가 표시한 사람이 없어요 — 첫 주자가 되어보세요!</div>'
+    return f"""
+<div class="sj-mara">
+  <div class="sj-row"><span class="d">🏁 {esc(logic.short_date(m.get('date')))}</span><span class="sj-chip {chip_cls}">{esc(dd)}</span></div>
+  <div class="t">{esc(m.get('title'))}</div>
+  <div class="m">🏃 {esc(dist)} · 등록 {esc(m.get('created_by_name', ''))}</div>
+  {deadline_html}
+  {memo_html}
+  {link_html}
+  {joined_html}
+</div>"""
 
 
 def section(title: str, sub: str = "", right: str = "") -> str:

@@ -138,6 +138,13 @@ def _auth_screen():
 <div style="text-align:center;margin-top:22px" class="sj-muted">
   <span style="font-size:11px">동호회 전용 앱이에요 · 데이터는 MongoDB(sj_active)에만 저장됩니다</span>
 </div>""")
+    with st.expander("❓ 처음 오셨나요? 로그인 · 회원가입 안내"):
+        st.markdown("""
+- **초대코드**가 있어야 가입할 수 있어요. 동호회 운영진에게 받아 주세요.
+- **회원가입** 탭에서 아이디·닉네임·비밀번호를 정하면 바로 로그인돼요.
+- 비밀번호를 잊었다면 **비밀번호 찾기** 탭에서 가입할 때 고른 보안 질문에 답하면 돼요.
+- 로그인하면 화면 위에 **❓도움말** 버튼이 있어요. 처음 한 번만 읽어도 앱 전체가 보여요.
+""")
 
 
 NAV = [
@@ -248,6 +255,65 @@ def main():
             st.session_state["page"] = "club"
             st.session_state["club_section"] = "rival"
             st.rerun()
+
+    # ---- 상단 대회 D-day 롤링 공지(예정 대회가 있으면 어느 화면에서나 자동 노출) ----
+    try:
+        upcoming_marathons = db.upcoming_marathons(limit=6)
+    except Exception:
+        upcoming_marathons = []
+    if upcoming_marathons:
+        ui.md(ui.dday_ticker([logic.marathon_line(m) for m in upcoming_marathons]))
+
+    # ---- 도움말 (처음 온 동료도 바로 쓸 수 있게 항상 보이는 버튼) ----
+    help_open = bool(st.session_state.get("help_open"))
+    hc1, hc2 = st.columns(2)
+    with hc1:
+        if st.button("✕ 도움말 닫기" if help_open else "❓ 도움말", key="help_toggle",
+                     use_container_width=True, type="primary" if help_open else "secondary"):
+            st.session_state["help_open"] = not help_open
+            st.rerun()
+    with hc2:
+        if st.button("🏁 대회 일정", key="top_marathon_go", use_container_width=True):
+            st.session_state["page"] = "events"
+            st.rerun()
+
+    if help_open:
+        ui.md(ui.help_guide())
+        go1, go2 = st.columns(2)
+        with go1:
+            if st.button("🏃 러닝 기록하러 가기", key="help_go_runs", use_container_width=True):
+                st.session_state["help_open"] = False
+                st.session_state["page"] = "runs"
+                st.rerun()
+            if st.button("⚔️ 라이벌 찾기", key="help_go_rival", use_container_width=True):
+                st.session_state["help_open"] = False
+                st.session_state["page"] = "club"
+                st.session_state["club_section"] = "rival"
+                st.rerun()
+        with go2:
+            if st.button("📅 일정 · 대회 보기", key="help_go_events", use_container_width=True):
+                st.session_state["help_open"] = False
+                st.session_state["page"] = "events"
+                st.rerun()
+            if st.button("💬 톡방 가기", key="help_go_chat", use_container_width=True):
+                st.session_state["help_open"] = False
+                st.session_state["page"] = "chat"
+                st.rerun()
+
+    # ---- 첫 로그인 웰컴 배너(닫으면 다시 보지 않음) ----
+    if st.session_state.get("page", "home") == "home" and not db.help_seen(user["id"]):
+        ui.md(ui.welcome_banner())
+        wc1, wc2 = st.columns([1.3, 1])
+        with wc1:
+            if st.button("👀 도움말 보기", key="welcome_help", type="primary", use_container_width=True):
+                db.mark_help_seen(user["id"])
+                st.session_state["help_open"] = True
+                st.rerun()
+        with wc2:
+            if st.button("닫기", key="welcome_close", use_container_width=True):
+                db.mark_help_seen(user["id"])
+                st.rerun()
+
     _nav(user)
     show_flashes()
 

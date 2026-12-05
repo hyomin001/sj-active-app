@@ -138,6 +138,9 @@ def init_indexes():
     # 일반 투표
     db.polls.create_index([("created_at", DESCENDING)])
     db.polls.create_index([("closes_at", ASCENDING)])
+    # 대회(마라톤) 일정 — 상단 D-day 공지는 날짜 오름차순으로 읽는다
+    db.marathons.create_index([("date", ASCENDING)])
+    db.marathons.create_index([("created_at", DESCENDING)])
 
 
 # ============================================================
@@ -528,6 +531,7 @@ def delete_user(user_id):
     db.rivals.delete_many({"$or": [{"a_id": uid}, {"b_id": uid}]})
     db.rival_history.delete_many({"$or": [{"a_id": uid}, {"b_id": uid}]})
     db.bamboo.update_many({}, {"$pull": {"comments": {"user_id": uid}}})
+    db.marathons.update_many({}, {"$pull": {"participants": {"user_id": uid}}})
     db.sessions.delete_many({"user_id": uid})
     if user:
         db.notices.delete_many({"created_by": uid})
@@ -1759,6 +1763,181 @@ def delete_poll(poll_id, user: dict):
         return False, "만든 사람 또는 관리자만 삭제할 수 있어요."
     get_db().polls.delete_one({"_id": poll["_id"]})
     return True, "투표를 삭제했어요."
+
+
+# ============================================================
+# 대회(마라톤) 일정 & 참가 보드
+# ============================================================
+MAX_MARATHON_TITLE = 60
+MAX_MARATHON_PARTICIPANTS = 300
+
+
+def _clean_distances(distances) -> list:
+    out = []
+    for d in distances or []:
+        text = str(d).strip()[:20]
+        if text and text not in out:
+            out.append(text)
+    return out[:8]
+
+
+def _clean_link(url) -> str:
+    """http(s) 링크만 저장한다(javascript: 등은 버린다)."""
+    text = (url or "").strip()
+    if not text:
+        return ""
+    low = text.lower()
+    if not (low.startswith("http://") or low.startswith("https://")):
+        return ""
+    return text[:300]
+
+
+def create_marathon(user: dict, title, date_str, distances=None, deadline=None,
+                    memo="", url="", share_chat=True):
+    """동호회원이 다가오는 대회를 등록한다. 상단 D-day 공지에 자동으로 뜬다."""
+    title = (title or "").strip()
+    if not title:
+        return False, "대회명을 입력해주세요.", None
+    try:
+        date_iso = logic.parse_date(date_str).isoformat()
+    except Exception:
+        return False, "대회 날짜를 선택해주세요.", None
+    if date_iso < logic.today_kst():
+        return False, "지난 날짜는 대회로 등록할 수 없어요.", None
+    deadline_iso = ""
+    if deadline:
+        try:
+            deadline_iso = logic.parse_date(deadline).isoformat()
+        except Exception:
+            deadline_iso = ""
+    doc = {
+        "title": title[:MAX_MARATHON_TITLE],
+        "date": date_iso,
+        "distances": _clean_distances(distances),
+        "deadline": deadline_iso,
+        "memo": (memo or "").strip()[:300],
+        "url": _clean_link(url),
+        "participants": [],
+        "created_by": user["id"],
+        "created_by_name": user["nickname"],
+        "created_at": _now(),
+    }
+    res = get_db().marathons.insert_one(doc)
+    mid = str(res.inserted_id)
+    if share_chat:
+        dist = ", ".join(doc["distances"]) if doc["distances"] else "종목 미정"
+        send_message("번개모집톡", user,
+                     f"새 대회 — {date_iso[5:]} {title} ({dist})",
+                     kind="event", ref_id=mid, award=False)
+    return True, "대회를 등록했어요. 상단 D-day 공지에 자동으로 떠요!", mid
+
+
+def list_marathons(include_past: bool = True, limit: int = 100) -> list:
+    q = {} if include_past else {"date": {"$gte": logic.today_kst()}}
+    return list(get_db().marathons.find(q).sort("date", ASCENDING).limit(limit))
+
+
+def upcoming_marathons(limit: int = 10) -> list:
+    """오늘 이후(당일 포함) 대회를 가까운 순으로. 지난 대회는 자동 제외."""
+    return list(get_db().marathons.find({"date": {"$gte": logic.today_kst()}})
+                .sort("date", ASCENDING).limit(limit))
+
+
+def get_marathon(marathon_id):
+    oid = _oid(marathon_id)
+    return get_db().marathons.find_one({"_id": oid}) if oid else None
+
+
+def update_marathon(marathon_id, user: dict, title=None, date_str=None, distances=None,
+                    deadline=None, memo=None, url=None):
+    """작성자 본인 또는 관리자만 수정할 수 있다. 넘기지 않은 값은 그대로 둔다."""
+    m = get_marathon(marathon_id)
+    if not m:
+        return False, "대회를 찾을 수 없어요."
+    if m.get("created_by") != user["id"] and not user.get("is_admin"):
+        return False, "등록한 사람 또는 관리자만 수정할 수 있어요."
+    patch = {}
+    if title is not None:
+        title = (title or "").strip()
+        if not title:
+            return False, "대회명을 입력해주세요."
+        patch["title"] = title[:MAX_MARATHON_TITLE]
+    if date_str is not None:
+        try:
+            date_iso = logic.parse_date(date_str).isoformat()
+        except Exception:
+            return False, "대회 날짜를 선택해주세요."
+        if date_iso < logic.today_kst():
+            return False, "지난 날짜로는 바꿀 수 없어요."
+        patch["date"] = date_iso
+    if distances is not None:
+        patch["distances"] = _clean_distances(distances)
+    if deadline is not None:
+        try:
+            patch["deadline"] = logic.parse_date(deadline).isoformat() if deadline else ""
+        except Exception:
+            patch["deadline"] = ""
+    if memo is not None:
+        patch["memo"] = (memo or "").strip()[:300]
+    if url is not None:
+        patch["url"] = _clean_link(url)
+    if not patch:
+        return False, "바꿀 내용이 없어요."
+    patch["updated_at"] = _now()
+    get_db().marathons.update_one({"_id": m["_id"]}, {"$set": patch})
+    return True, "대회 정보를 수정했어요."
+
+
+def delete_marathon(marathon_id, user: dict):
+    m = get_marathon(marathon_id)
+    if not m:
+        return False, "대회를 찾을 수 없어요."
+    if m.get("created_by") != user["id"] and not user.get("is_admin"):
+        return False, "등록한 사람 또는 관리자만 삭제할 수 있어요."
+    get_db().marathons.delete_one({"_id": m["_id"]})
+    return True, "대회를 삭제했어요."
+
+
+def marathon_joined(marathon: dict, user_id) -> tuple[bool, int]:
+    """(내가 참가 표시했는지, 참가자 수)"""
+    people = marathon.get("participants") or []
+    joined = any(str(p.get("user_id")) == str(user_id) for p in people)
+    return joined, len(people)
+
+
+def toggle_marathon_participant(marathon_id, user: dict):
+    """'나도 참가 예정' 체크/해제. (성공, 안내문, 참가중 여부)"""
+    m = get_marathon(marathon_id)
+    if not m:
+        return False, "대회를 찾을 수 없어요.", False
+    people = list(m.get("participants") or [])
+    mine = [p for p in people if str(p.get("user_id")) == str(user["id"])]
+    if mine:
+        people = [p for p in people if str(p.get("user_id")) != str(user["id"])]
+        joined = False
+        msg = "참가 표시를 취소했어요."
+    else:
+        if len(people) >= MAX_MARATHON_PARTICIPANTS:
+            return False, "참가자가 너무 많아요.", False
+        people.append({"user_id": user["id"], "nickname": user["nickname"], "joined_at": _now()})
+        joined = True
+        msg = "참가 예정으로 등록했어요! 함께 달려요 🏁"
+    get_db().marathons.update_one({"_id": m["_id"]}, {"$set": {"participants": people}})
+    return True, msg, joined
+
+
+def mark_help_seen(user_id):
+    """첫 로그인 웰컴 배너를 닫았음을 기록한다(다시 뜨지 않게)."""
+    oid = _oid(user_id)
+    if not oid:
+        return False
+    get_db().users.update_one({"_id": oid}, {"$set": {"help_seen_at": _now()}})
+    return True
+
+
+def help_seen(user_id) -> bool:
+    user = get_user_by_id(user_id)
+    return bool(user and user.get("help_seen_at"))
 
 
 # ============================================================

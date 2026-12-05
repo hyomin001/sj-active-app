@@ -5,7 +5,7 @@ import datetime as dt
 import streamlit as st
 
 from utils import db, logic, ui
-from utils.constants import AFTERPARTY_OPTIONS, COURSES, EVENT_TYPES, RSVP_OPTIONS
+from utils.constants import MARATHON_DISTANCES, AFTERPARTY_OPTIONS, COURSES, EVENT_TYPES, RSVP_OPTIONS
 from utils.flash import flash
 
 
@@ -289,7 +289,8 @@ def _events_section(user: dict):
     past = [e for e in events if e["date"] < today]
 
     if not upcoming:
-        ui.md(ui.empty("📅", "예정된 모임이 없어요. 번개 러닝을 제안해보세요!"))
+        ui.md(ui.empty_action("📅", "예정된 모임이 없어요.",
+                              "위 [➕ 새 일정 만들기]에서 날짜·코스를 정하면 동료들이 투표로 참석을 알려줘요."))
     for ev in upcoming:
         _event_block(ev, user)
 
@@ -308,19 +309,169 @@ def _polls_section(user: dict):
         _poll_create_form(user)
     polls = db.list_polls(include_closed=True, limit=30)
     if not polls:
-        ui.md(ui.empty("🗳️", "아직 투표가 없어요. 첫 투표를 만들어보세요!"))
+        ui.md(ui.empty_action("🗳️", "아직 투표가 없어요.",
+                              "위 [➕ 새 투표 만들기]에서 선택지를 줄줄이 적으면 바로 투표를 받을 수 있어요."))
         return
     for p in polls:
         _poll_block(p, user)
         st.write("")
 
 
+# ---------------------------------------------------------------- 대회(마라톤) 일정 & 참가
+def _merge_distances(picked, custom: str) -> list:
+    return _merge_options(picked, custom)
+
+
+def _marathon_form(user: dict, expanded: bool = False):
+    today = logic.now_kst().date()
+    with st.expander("➕ 대회 등록", expanded=expanded):
+        with st.form("marathon_form", clear_on_submit=True):
+            title = st.text_input("대회명", placeholder="예: 2027 서울하프마라톤")
+            c1, c2 = st.columns(2)
+            with c1:
+                date_pick = st.date_input("대회 날짜", value=today + dt.timedelta(days=30),
+                                          min_value=today, format="YYYY-MM-DD")
+            with c2:
+                deadline = st.date_input("접수 마감일 (선택)", value=None, min_value=today,
+                                         format="YYYY-MM-DD")
+            picks = st.multiselect("코스 / 종목", MARATHON_DISTANCES, default=["10km"],
+                                   help="여러 개 골라도 되고, 목록에 없는 종목은 바로 아래에 직접 적을 수 있어요.")
+            custom = st.text_input("종목 직접 입력 (선택)", placeholder="예: 30km, 트레일 (쉼표로 여러 개)",
+                                   key="mara_custom")
+            memo = st.text_input("메모 (선택)", placeholder="예: 6시반 광화문역 5번 출구 집결 · 목표 1:45",
+                                 max_chars=300)
+            url = st.text_input("접수 · 안내 링크 (선택)", placeholder="https://")
+            share = st.checkbox("번개모집톡에 자동 공유", value=True)
+            submitted = st.form_submit_button("🏁 대회 등록", type="primary", use_container_width=True)
+        if not submitted:
+            return
+        ok, msg, _mid = db.create_marathon(
+            user, title, date_pick.strftime("%Y-%m-%d"),
+            distances=_merge_distances(picks, custom),
+            deadline=deadline.strftime("%Y-%m-%d") if deadline else None,
+            memo=memo, url=url, share_chat=share)
+        flash(msg, "success" if ok else "error")
+        if ok:
+            st.rerun()
+
+
+def _marathon_edit_form(m: dict, user: dict):
+    mid = str(m["_id"])
+    today = logic.now_kst().date()
+    try:
+        current_date = logic.parse_date(m.get("date"))
+    except Exception:
+        current_date = today
+    try:
+        current_deadline = logic.parse_date(m.get("deadline")) if m.get("deadline") else None
+    except Exception:
+        current_deadline = None
+    with st.form(f"marathon_edit_{mid}"):
+        title = st.text_input("대회명", value=m.get("title", ""))
+        c1, c2 = st.columns(2)
+        with c1:
+            date_pick = st.date_input("대회 날짜", value=current_date,
+                                      min_value=min(today, current_date), format="YYYY-MM-DD")
+        with c2:
+            deadline = st.date_input("접수 마감일 (선택)", value=current_deadline,
+                                     min_value=today, format="YYYY-MM-DD")
+        picks = st.multiselect("코스 / 종목", sorted(set(MARATHON_DISTANCES + (m.get("distances") or []))),
+                               default=m.get("distances") or [])
+        custom = st.text_input("종목 직접 추가 (선택)", key=f"mara_edit_custom_{mid}",
+                               placeholder="예: 30km (쉼표로 여러 개)")
+        memo = st.text_input("메모 (선택)", value=m.get("memo", ""), max_chars=300)
+        url = st.text_input("접수 · 안내 링크 (선택)", value=m.get("url", ""), placeholder="https://")
+        c3, c4 = st.columns(2)
+        with c3:
+            save = st.form_submit_button("💾 저장", type="primary", use_container_width=True)
+        with c4:
+            cancel = st.form_submit_button("취소", use_container_width=True)
+    if cancel:
+        st.session_state.pop("edit_marathon", None)
+        st.rerun()
+    if save:
+        ok, msg = db.update_marathon(mid, user, title=title,
+                                     date_str=date_pick.strftime("%Y-%m-%d"),
+                                     distances=_merge_distances(picks, custom),
+                                     deadline=deadline.strftime("%Y-%m-%d") if deadline else "",
+                                     memo=memo, url=url)
+        flash(msg, "success" if ok else "error")
+        if ok:
+            st.session_state.pop("edit_marathon", None)
+            st.rerun()
+
+
+def _marathon_block(m: dict, user: dict):
+    mid = str(m["_id"])
+    joined, _count = db.marathon_joined(m, user["id"])
+    owner = m.get("created_by") == user["id"] or user.get("is_admin")
+    ui.md(ui.marathon_card(m, joined))
+    cols = st.columns([1.5, 1, 1]) if owner else st.columns([1.5, 1])
+    with cols[0]:
+        label = "✅ 참가 중 · 취소" if joined else "🙋 나도 참가"
+        if st.button(label, key=f"mjoin_{mid}", use_container_width=True,
+                     type="secondary" if joined else "primary"):
+            ok, msg, _now_joined = db.toggle_marathon_participant(mid, user)
+            flash(msg, "success" if ok else "error")
+            st.rerun()
+    if owner:
+        with cols[1]:
+            if st.button("✏️ 수정", key=f"medit_{mid}", use_container_width=True):
+                st.session_state["edit_marathon"] = mid
+        with cols[2]:
+            if st.button("🗑 삭제", key=f"mdel_{mid}", use_container_width=True):
+                st.session_state[f"confirm_del_mara_{mid}"] = True
+    if st.session_state.get("edit_marathon") == mid:
+        _marathon_edit_form(m, user)
+    if st.session_state.get(f"confirm_del_mara_{mid}"):
+        st.error(f"'{m.get('title', '')}' 대회를 정말 삭제할까요? 참가 표시도 함께 사라져요.")
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("삭제 확정", key=f"mdel_ok_{mid}", type="primary", use_container_width=True):
+                ok, msg = db.delete_marathon(mid, user)
+                st.session_state.pop(f"confirm_del_mara_{mid}", None)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+        with c2:
+            if st.button("그만두기", key=f"mdel_no_{mid}", use_container_width=True):
+                st.session_state.pop(f"confirm_del_mara_{mid}", None)
+                st.rerun()
+
+
+def _marathons_section(user: dict):
+    today = logic.today_kst()
+    all_m = db.list_marathons(include_past=True, limit=100)
+    upcoming = [m for m in all_m if str(m.get("date"))[:10] >= today]
+    past = [m for m in all_m if str(m.get("date"))[:10] < today]
+    next_dd = ""
+    if upcoming:
+        line = logic.marathon_line(upcoming[0])
+        next_dd = f'<span class="sj-chip volt">다음 대회 {ui.esc(line["dday"])}</span>'
+    ui.md(ui.section("🏁 대회 일정 · 참가 보드",
+                     "등록하면 화면 맨 위에 D-day 공지로 자동으로 떠요", right=next_dd))
+    _marathon_form(user, expanded=not upcoming)
+    if not upcoming:
+        ui.md(ui.empty_action("🏁", "아직 등록된 대회가 없어요.",
+                              "위 [➕ 대회 등록]에서 대회명·날짜만 넣으면 3초 만에 끝나고, 참가 표시로 함께 뛸 동료를 모을 수 있어요."))
+    for m in upcoming:
+        _marathon_block(m, user)
+    if past:
+        with st.expander(f"🕰 지난 대회 {len(past)}건"):
+            for m in sorted(past, key=lambda x: str(x.get("date")), reverse=True)[:10]:
+                joined, _c = db.marathon_joined(m, user["id"])
+                ui.md(ui.marathon_card(m, joined))
+    ui.md('<div class="sj-divider"></div>')
+
+
 def render(user: dict):
     upcoming_count = len(db.list_events(include_past=False))
     open_polls = len([p for p in db.list_polls(include_closed=False, limit=50)])
-    ui.md(ui.hero("MEET UP", "일정 & 투표", "정모·번개를 만들고, 날짜·코스·뒤풀이를 한 번에 투표",
+    ui.md(ui.hero("MEET UP", "일정 & 투표", "정모·번개·대회를 만들고, 날짜·코스·뒤풀이를 한 번에 투표",
                   right=(f'<span class="sj-chip volt">예정 {upcoming_count}건</span> '
-                         f'<span class="sj-chip cyan">투표 {open_polls}개</span>')))
+                         f'<span class="sj-chip cyan">투표 {open_polls}개</span> '
+                         f'<span class="sj-chip gold">🏁 대회 {len(db.upcoming_marathons(limit=99))}건</span>')))
+
+    _marathons_section(user)
 
     tab_event, tab_poll = st.tabs(["📅 일정", "🗳️ 일반 투표"])
     with tab_event:

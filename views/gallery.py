@@ -127,7 +127,8 @@ def render(user: dict):
                             "" if month == "전체" else month,
                             "" if date_pick == "전체" else date_pick, limit=60)
     if not photos:
-        ui.md(ui.empty("🖼️", "조건에 맞는 사진이 없어요. 첫 사진을 올려보세요!"))
+        ui.md(ui.empty_action("🖼️", "조건에 맞는 사진이 없어요.",
+                              "위 [📸 사진 올리기]를 열어 첫 사진을 올려보세요. 정모·번개 사진이 모이면 추억이 쌓여요."))
         return
 
     cols = st.columns(2)

@@ -145,6 +145,14 @@ def render(user: dict):
     ], cols=3))
     st.write("")
 
+    # ---- 처음 온 회원: 기록 0건이면 빈 화면 대신 첫걸음 안내 ----
+    if not totals["run_count"]:
+        ui.md(ui.empty_action("👟", "아직 기록이 한 건도 없어요.",
+                              "1km라도 좋아요. 첫 기록을 남기면 EXP와 '첫 발걸음' 뱃지가 바로 붙어요."))
+        if st.button("🏃 첫 기록 올리기", key="home_first_run", type="primary", use_container_width=True):
+            st.session_state["page"] = "runs"
+            st.rerun()
+
     # ---- 동호회 합산 챌린지 ----
     cp = summary["challenge_progress"]
     days_left = (logic.parse_date(summary["challenge"]["month"] + "-01") + dt.timedelta(days=32)).replace(day=1) - logic.now_kst().date()
@@ -205,6 +213,18 @@ def render(user: dict):
         ui.md(ui.section("📅 다가오는 모임", "", right='<span class="sj-chip volt">투표 열림</span>'))
         ui.md(ui.event_card(ev, mine, tally, summary["members"]))
         if st.button("투표 · 참석자 보기", key="home_event_go", use_container_width=True):
+            st.session_state["page"] = "events"
+            st.rerun()
+
+    # ---- 다가오는 대회(D-day) ----
+    marathons = db.upcoming_marathons(limit=3)
+    if marathons:
+        ui.md(ui.section("🏁 다가오는 대회", "등록된 대회는 화면 맨 위 공지에도 자동으로 떠요",
+                         right=f'<span class="sj-chip volt">{logic.marathon_line(marathons[0])["dday"]}</span>'))
+        for m in marathons:
+            joined, _cnt = db.marathon_joined(m, uid)
+            ui.md(ui.marathon_card(m, joined))
+        if st.button("🏁 대회 일정 · 참가 보기", key="home_marathon_go", use_container_width=True):
             st.session_state["page"] = "events"
             st.rerun()
 

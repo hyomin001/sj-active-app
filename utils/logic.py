@@ -407,6 +407,66 @@ def rank_rows(rows: list[dict], key: str, reverse: bool = True) -> list[dict]:
     return out
 
 
+# ================= 대회(마라톤) D-day =================
+WEEKDAYS_KO = ["월", "화", "수", "목", "금", "토", "일"]
+
+
+def dday_days(date_str, today: Optional[str] = None) -> Optional[int]:
+    """오늘 기준 대회까지 남은 일수. 당일이면 0, 지난 날짜는 음수. 날짜가 이상하면 None."""
+    try:
+        target = parse_date(date_str)
+    except Exception:
+        return None
+    base = parse_date(today) if today else now_kst().date()
+    return (target - base).days
+
+
+def dday_label(days: Optional[int]) -> str:
+    """남은 일수를 표기로: 3 -> 'D-3', 0 -> 'D-DAY 🔥', -2 -> 'D+2'."""
+    if days is None:
+        return "날짜 미정"
+    if days > 0:
+        return f"D-{days}"
+    if days == 0:
+        return "D-DAY 🔥"
+    return f"D+{abs(days)}"
+
+
+def short_date(date_str) -> str:
+    """'2026-12-08' -> '12/08 (화)'. 형식이 다르면 원문을 그대로."""
+    try:
+        d = parse_date(date_str)
+    except Exception:
+        return str(date_str or "")
+    return f"{d.month:02d}/{d.day:02d} ({WEEKDAYS_KO[d.weekday()]})"
+
+
+def marathon_subtitle(distances, deadline: str = "") -> str:
+    """'하프 외' 처럼 종목 요약. 여러 개면 '첫 종목 외'."""
+    items = [str(d).strip() for d in (distances or []) if str(d).strip()]
+    if not items:
+        return "종목 미정"
+    return items[0] if len(items) == 1 else f"{items[0]} 외"
+
+
+def marathon_line(marathon: dict, today: Optional[str] = None) -> dict:
+    """상단 D-day 공지 한 줄에 필요한 값만 뽑는다(ui.dday_ticker 입력)."""
+    date_str = str(marathon.get("date") or "")[:10]
+    days = dday_days(date_str, today)
+    sub = marathon_subtitle(marathon.get("distances"))
+    date_label = short_date(date_str).split(" ")[0] if date_str else "날짜 미정"
+    return {
+        "id": str(marathon.get("_id", "")),
+        "title": str(marathon.get("title") or ""),
+        "date": date_str,
+        "date_label": date_label,
+        "detail": f"{date_label} · {sub}",
+        "sub": sub,
+        "dday": dday_label(days),
+        "days": days,
+    }
+
+
 def mission_requirement(spec: str) -> tuple[str, Optional[float]]:
     """'run_km:3' -> ('run_km', 3.0). 'chat' -> ('chat', None)."""
     if not spec:
