@@ -95,6 +95,15 @@ Streamlit Cloud(`share.streamlit.io`)에 바로 배포할 수 있는 단일 앱�
 - 뱃지 52종: 거리 6 · 최장거리 4 · 페이스 3 · 스트릭 4 · 시간대 2 · 미션 3 · 라이벌 3 · 소통 9 · 출석 3 · 정모 3 · 레벨 6 · 특별 6
 - 마이페이지에서 **도감/잠금 해제 UI**, 프로필 카드 PNG 저장
 
+### 4-4) ⏳ 전역 로딩 UI (v2.3.0)
+- 어떤 화면에서든 **버튼 클릭 · 폼 제출 · 선택지 변경**으로 서버 작업이 시작되면 화면 가운데에
+  **반투명 블러 오버레이 + 스피너 + "불러오는 중이에요..."** 가 뜹니다 (130ms 디바운스라 아주 짧은 실행은 깜빡이지 않음)
+- 감시하는 것은 Streamlit의 실제 실행 상태(`stApp[data-test-script-state="running"]` / `stStatusWidget`)입니다.
+  입력창 포커스·타이핑에는 뜨지 않고, `st.tabs` 전환·톡방의 5초 자동 새로고침처럼 서버 실행이 없는/백그라운드 실행에는 뜨지 않습니다
+- 실행이 끝나면 140ms 안에 사라지고, 15초가 지나면 안전하게 스스로 숨습니다. 오버레이는 클릭을 가로채지 않아 혹시 남아도 앱을 막지 않습니다
+- 로그인·회원가입·비밀번호 재설정, 러닝 기록 저장/삭제, 미션 가챠·출석, 일정·투표·대회 등록, 사진 업로드,
+  톡방 전송, 라이벌 수락/지목, 관리자 기록 수정·삭제·사진 정리 같은 핵심 저장 구간에는 `st.spinner`도 함께 넣었습니다
+
 ---
 
 ## 📁 폴더 구조
@@ -111,9 +120,10 @@ sj-active-app/
 │   ├── session.py              # 쿠키 기반 로그인 유지(토큰 발급·복원·폐기)
 │   ├── card.py                 # 1080×1920 스토리/프로필 카드 (Pillow)
 │   ├── ui.py                   # 다크·스포티 테마 CSS + 공용 HTML 조각
+│   ├── loading.py              # 전역 로딩 오버레이(높이 0 컴포넌트 + parent DOM 감시)
 │   └── flash.py                # 화면 전환 후 1회 알림
 ├── assets/fonts/               # NanumGothic Regular/Bold (카드 렌더링용, 레포 포함)
-├── tests/                      # pytest 131개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·도움말·렌더링)
+├── tests/                      # pytest 137개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·도움말·로딩 UI·렌더링)
 ├── docs/hyomin-landing-snippet.html  # hyomin-landing 4번째 카드 스니펫
 ├── .streamlit/config.toml      # 다크 테마
 ├── .streamlit/secrets.toml.example
@@ -185,7 +195,7 @@ streamlit run app.py
 
 ```bash
 python -m pytest tests -q
-# 114 passed
+# 137 passed
 ```
 
 - `tests/test_logic.py` — 페이스/시간 변환, 레벨 곡선(총 52,470 EXP), 스트릭, 챌린지, N빵 정산, 라이벌 판정, 랭킹 동점 처리
@@ -197,6 +207,7 @@ python -m pytest tests -q
 - `tests/test_rival_pending.py` — 수락 대기 라이벌 카드(⏳·우세 배지 없음), 상단 알림 배지, 홈·클럽·톡방·관리자 화면 AppTest
 - `tests/test_render_html.py` — HTML이 코드블록으로 깨지지 않는지(빈 줄·들여쓰기) 소스 가드
 - `tests/test_app_apptest.py` — AppTest로 9개 화면을 실제로 그려 오류·태그 노출 0건 확인
+- `tests/test_loading.py` — 전역 로딩 UI(디바운스·안전 타임아웃·입력창 제외), AppTest에서 로더 iframe 1개·높이 0·마크다운 비노출 확인
 
 ---
 
@@ -214,7 +225,7 @@ python -m pytest tests -q
 
 ## 🛠 기술 스택
 
-- Python 3.12 / **Streamlit 1.41.1 (고정)** — 96개 테스트와 AppTest 화면 검증을 이 버전에서 통과해 배포 환경도 같은 버전으로 고정했습니다(버전이 바뀌면 중첩 expander·컴포넌트 동작이 달라질 수 있음).
+- Python 3.12 / **Streamlit 1.41.1 (고정)** — 137개 테스트와 AppTest 화면 검증을 이 버전에서 통과해 배포 환경도 같은 버전으로 고정했습니다(버전이 바뀌면 중첩 expander·컴포넌트 동작이 달라질 수 있음).
 - `extra-streamlit-components` (CookieManager) — 로그인 유지 쿠키- MongoDB Atlas (`pymongo`, `dnspython`)
 - Pillow (이미지 리사이즈·카드 렌더링)
 - 표준 라이브러리만으로 구현한 PBKDF2 인증 (별도 C 확장 불필요)

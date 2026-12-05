@@ -57,9 +57,10 @@ def _auth_screen():
             if locked:
                 st.error(f"로그인 시도가 너무 많아요. 약 {locked}분 후 다시 시도해주세요.")
             else:
-                user = db.authenticate(username, password)
-                if user:
-                    row = db.get_user_row(user)
+                with st.spinner("로그인 정보를 확인하고 있어요..."):
+                    user = db.authenticate(username, password)
+                    row = db.get_user_row(user) if user else None
+                if user and row:
                     st.session_state["user"] = row
                     st.session_state["page"] = "home"
                     st.session_state["badge_checked_at"] = 0
@@ -97,11 +98,12 @@ def _auth_screen():
                 st.error("비밀번호 찾기 답변을 입력해주세요.")
             else:
                 dept = (su_dept_custom.strip() or "기타") if su_dept == "직접 입력" else su_dept
-                ok, msg = db.create_user(su_username, su_pw, su_nickname, dept, su_q, su_a, su_code)
+                with st.spinner("회원가입을 처리하고 있어요..."):
+                    ok, msg = db.create_user(su_username, su_pw, su_nickname, dept, su_q, su_a, su_code)
+                    user = db.authenticate(su_username, su_pw) if ok else None
+                    row = db.get_user_row(user) if user else None
                 if ok:
-                    user = db.authenticate(su_username, su_pw)
-                    if user:
-                        row = db.get_user_row(user)
+                    if row:
                         st.session_state["user"] = row
                         st.session_state["page"] = "home"
                         session.start(row)
@@ -127,7 +129,8 @@ def _auth_screen():
                 if npw != npw2:
                     st.error("새 비밀번호가 서로 달라요.")
                 else:
-                    ok, msg = db.reset_password_with_security(f_username, answer, npw)
+                    with st.spinner("비밀번호를 다시 설정하고 있어요..."):
+                        ok, msg = db.reset_password_with_security(f_username, answer, npw)
                     if ok:
                         session.clear()
                         st.success(msg)

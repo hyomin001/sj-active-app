@@ -12,9 +12,10 @@ def _bamboo(user: dict):
         text = st.text_area("하고 싶은 말", placeholder="익명으로 편하게 남겨보세요. 서로 존중하는 말로!",
                             height=90, max_chars=600)
         if st.form_submit_button("익명으로 남기기 (+10 EXP)", type="primary", use_container_width=True):
-            ok, msg = db.add_bamboo(user, text)
-            if ok:
-                db.evaluate_user_badges(user)
+            with st.spinner("글을 남기고 있어요..."):
+                ok, msg = db.add_bamboo(user, text)
+                if ok:
+                    db.evaluate_user_badges(user)
             flash(msg, "success" if ok else "error")
             if ok:
                 st.rerun()
@@ -94,9 +95,10 @@ def _praise(user: dict):
                                 height=80, max_chars=300)
             if st.form_submit_button("💌 익명으로 보내기 (+15 EXP)", type="primary",
                                      use_container_width=True):
-                ok, msg = db.send_praise(user, labels[target], text)
-                if ok:
-                    db.evaluate_user_badges(user)
+                with st.spinner("칭찬 쪽지를 보내고 있어요..."):
+                    ok, msg = db.send_praise(user, labels[target], text)
+                    if ok:
+                        db.evaluate_user_badges(user)
                 flash(msg, "success" if ok else "error")
                 if ok:
                     st.rerun()

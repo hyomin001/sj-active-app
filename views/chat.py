@@ -56,7 +56,8 @@ def _room(room: str, user: dict):
                                  label_visibility="collapsed")
             sent = st.form_submit_button("보내기", use_container_width=True, type="primary")
         if sent and text.strip():
-            ok, msg = db.send_message(room, user, text)
+            with st.spinner("메시지를 보내고 있어요..."):
+                ok, msg = db.send_message(room, user, text)
             if not ok:
                 flash(msg, "error")
             st.rerun()
@@ -69,7 +70,8 @@ def _room(room: str, user: dict):
             labels = {f'{m["created_at"].strftime("%m/%d %H:%M")} · {m["text"][:24]}': m for m in mine}
             pick = st.selectbox("메시지 선택", list(labels.keys()), key=f"delpick_{room}")
             if st.button("선택한 메시지 삭제", key=f"delmsg_{room}"):
-                ok, msg = db.delete_message(str(labels[pick]["_id"]), user)
+                with st.spinner("메시지를 삭제하고 있어요..."):
+                    ok, msg = db.delete_message(str(labels[pick]["_id"]), user)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 

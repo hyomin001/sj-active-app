@@ -107,13 +107,14 @@ def _record_form(user: dict):
     if not submitted:
         return
     course = custom.strip() or ("" if choice == "자유 코스" else choice.split(" (")[0])
-    ok, msg, rid = db.save_run(
-        user, date_str.strftime("%Y-%m-%d"), distance, hours, minutes, seconds,
-        course=course, memo=memo, run_time=run_time.strftime("%H:%M"),
-        share_chat=share, room=room,
-    )
+    with st.spinner("러닝 기록을 저장하고 있어요..."):
+        ok, msg, rid = db.save_run(
+            user, date_str.strftime("%Y-%m-%d"), distance, hours, minutes, seconds,
+            course=course, memo=memo, run_time=run_time.strftime("%H:%M"),
+            share_chat=share, room=room,
+        )
+        new = db.evaluate_user_badges(user) if ok else []
     if ok:
-        new = db.evaluate_user_badges(user)
         flash(msg + (f" · 새 뱃지 {len(new)}개!" if new else ""), "success")
         st.session_state["last_run_id"] = rid
         st.rerun()
@@ -136,7 +137,8 @@ def _card_maker(user: dict):
         month_km = sum(logic.to_float(r.get("distance_km"), 0) or 0
                        for r in runs if logic.in_month(r["date"]))
         streak = logic.streak_from_dates([r["date"] for r in runs])
-        st.session_state[cache_key] = card.generate_story_card(run, user, prog, month_km, streak)
+        with st.spinner("스토리 카드를 만들고 있어요..."):
+            st.session_state[cache_key] = card.generate_story_card(run, user, prog, month_km, streak)
     if st.session_state.get(cache_key):
         png = st.session_state[cache_key]
         st.image(png, use_container_width=True)
@@ -221,7 +223,8 @@ def render(user: dict):
   </div>
 </div>""")
                         if st.button("🗑 삭제", key=f"delrun_{r['_id']}"):
-                            ok, msg = db.delete_run(uid, str(r["_id"]))
+                            with st.spinner("기록을 삭제하고 있어요..."):
+                                ok, msg = db.delete_run(uid, str(r["_id"]))
                             flash(msg, "success" if ok else "error")
                             st.rerun()
 

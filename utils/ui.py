@@ -11,7 +11,7 @@ import html
 
 import streamlit as st
 
-from utils import logic
+from utils import loading, logic
 
 VOLT = "#B6FF3B"
 CYAN = "#38E1FF"
@@ -416,6 +416,8 @@ def md(markup) -> None:
 
 def apply_theme():
     md(BASE_CSS)
+    # 어떤 버튼·폼 제출이든 실행되는 동안 화면에 "불러오는 중이에요..." 오버레이를 띄운다
+    loading.mount()
 
 
 def esc(text) -> str:

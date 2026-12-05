@@ -73,13 +73,14 @@ def _create_form(user: dict):
     if extra_date:
         date_options.append(extra_date.isoformat())
     date_options = list(dict.fromkeys(date_options))  # 중복 제거(순서 유지)
-    ok, msg, eid = db.create_event(
-        user, title, type_, opts[date_label], time_str.strftime("%H:%M"), place, desc,
-        date_options=date_options,
-        course_options=_merge_options(course_choices, course_custom),
-        afterparty_options=_merge_options(after_choices, after_custom),
-        share_chat=share,
-    )
+    with st.spinner("일정을 등록하고 있어요..."):
+        ok, msg, eid = db.create_event(
+            user, title, type_, opts[date_label], time_str.strftime("%H:%M"), place, desc,
+            date_options=date_options,
+            course_options=_merge_options(course_choices, course_custom),
+            afterparty_options=_merge_options(after_choices, after_custom),
+            share_chat=share,
+        )
     flash(msg, "success" if ok else "error")
     if ok:
         st.rerun()
@@ -141,7 +142,8 @@ def _vote_area(ev: dict, user: dict, eid: str):
         rsvp = st.radio("참석 여부", RSVP_OPTIONS, index=RSVP_OPTIONS.index(current_rsvp),
                         horizontal=True)
         if st.form_submit_button("투표 저장 (+20 EXP)", type="primary", use_container_width=True):
-            ok, msg = db.cast_vote(eid, user, picks, rsvp)
+            with st.spinner("투표를 저장하고 있어요..."):
+                ok, msg = db.cast_vote(eid, user, picks, rsvp)
             flash(msg, "success" if ok else "error")
             st.rerun()
 
@@ -149,13 +151,15 @@ def _vote_area(ev: dict, user: dict, eid: str):
     with c1:
         if ev["date"] <= logic.today_kst():
             if st.button("✅ 참석 완료 체크 (+30 EXP)", key=f"att_{eid}", use_container_width=True):
-                ok, msg = db.check_event_attendance(eid, user)
+                with st.spinner("참석을 기록하고 있어요..."):
+                    ok, msg = db.check_event_attendance(eid, user)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
     with c2:
         if ev["created_by"] == user["id"] or user.get("is_admin"):
             if st.button("🗑 일정 삭제", key=f"delev_{eid}", use_container_width=True):
-                ok, msg = db.delete_event(eid, user)
+                with st.spinner("일정을 삭제하고 있어요..."):
+                    ok, msg = db.delete_event(eid, user)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 
@@ -203,8 +207,9 @@ def _poll_create_form(user: dict):
         return
     options = [line.strip() for line in (options_text or "").splitlines() if line.strip()]
     closes_at = None if no_deadline else dt.datetime.combine(deadline_date, deadline_time)
-    ok, msg, _pid = db.create_poll(user, title, options, multiple=multiple, anonymous=anonymous,
-                                   closes_at=closes_at, share_chat=share)
+    with st.spinner("투표를 만들고 있어요..."):
+        ok, msg, _pid = db.create_poll(user, title, options, multiple=multiple, anonymous=anonymous,
+                                       closes_at=closes_at, share_chat=share)
     flash(msg, "success" if ok else "error")
     if ok:
         st.rerun()
@@ -249,7 +254,8 @@ def _poll_block(p: dict, user: dict):
                 picks = [st.selectbox("선택", p.get("options") or [], index=None,
                                       placeholder="선택지를 골라주세요")]
             if st.form_submit_button("투표하기", type="primary", use_container_width=True):
-                ok, msg = db.vote_poll(pid, user, [x for x in picks if x])
+                with st.spinner("투표를 저장하고 있어요..."):
+                    ok, msg = db.vote_poll(pid, user, [x for x in picks if x])
                 flash(msg, "success" if ok else "error")
                 if ok:
                     st.rerun()
@@ -267,7 +273,8 @@ def _poll_block(p: dict, user: dict):
             with c1:
                 if not closed:
                     if st.button("🔒 지금 마감", key=f"close_poll_{pid}", use_container_width=True):
-                        ok, msg = db.close_poll(pid, user)
+                        with st.spinner("투표를 마감하고 있어요..."):
+                            ok, msg = db.close_poll(pid, user)
                         flash(msg, "success" if ok else "error")
                         st.rerun()
             with c2:
@@ -276,7 +283,8 @@ def _poll_block(p: dict, user: dict):
             if st.session_state.get(f"confirm_del_poll_{pid}"):
                 st.error("정말 삭제할까요? 투표 결과도 함께 사라져요.")
                 if st.button("삭제 확정", key=f"del_poll_ok_{pid}", type="primary"):
-                    ok, msg = db.delete_poll(pid, user)
+                    with st.spinner("투표를 삭제하고 있어요..."):
+                        ok, msg = db.delete_poll(pid, user)
                     st.session_state.pop(f"confirm_del_poll_{pid}", None)
                     flash(msg, "success" if ok else "error")
                     st.rerun()
@@ -345,11 +353,12 @@ def _marathon_form(user: dict, expanded: bool = False):
             submitted = st.form_submit_button("🏁 대회 등록", type="primary", use_container_width=True)
         if not submitted:
             return
-        ok, msg, _mid = db.create_marathon(
-            user, title, date_pick.strftime("%Y-%m-%d"),
-            distances=_merge_distances(picks, custom),
-            deadline=deadline.strftime("%Y-%m-%d") if deadline else None,
-            memo=memo, url=url, share_chat=share)
+        with st.spinner("대회를 등록하고 있어요..."):
+            ok, msg, _mid = db.create_marathon(
+                user, title, date_pick.strftime("%Y-%m-%d"),
+                distances=_merge_distances(picks, custom),
+                deadline=deadline.strftime("%Y-%m-%d") if deadline else None,
+                memo=memo, url=url, share_chat=share)
         flash(msg, "success" if ok else "error")
         if ok:
             st.rerun()
@@ -390,11 +399,12 @@ def _marathon_edit_form(m: dict, user: dict):
         st.session_state.pop("edit_marathon", None)
         st.rerun()
     if save:
-        ok, msg = db.update_marathon(mid, user, title=title,
-                                     date_str=date_pick.strftime("%Y-%m-%d"),
-                                     distances=_merge_distances(picks, custom),
-                                     deadline=deadline.strftime("%Y-%m-%d") if deadline else "",
-                                     memo=memo, url=url)
+        with st.spinner("대회 정보를 저장하고 있어요..."):
+            ok, msg = db.update_marathon(mid, user, title=title,
+                                         date_str=date_pick.strftime("%Y-%m-%d"),
+                                         distances=_merge_distances(picks, custom),
+                                         deadline=deadline.strftime("%Y-%m-%d") if deadline else "",
+                                         memo=memo, url=url)
         flash(msg, "success" if ok else "error")
         if ok:
             st.session_state.pop("edit_marathon", None)
@@ -411,7 +421,8 @@ def _marathon_block(m: dict, user: dict):
         label = "✅ 참가 중 · 취소" if joined else "🙋 나도 참가"
         if st.button(label, key=f"mjoin_{mid}", use_container_width=True,
                      type="secondary" if joined else "primary"):
-            ok, msg, _now_joined = db.toggle_marathon_participant(mid, user)
+            with st.spinner("참가 상태를 바꾸고 있어요..."):
+                ok, msg, _now_joined = db.toggle_marathon_participant(mid, user)
             flash(msg, "success" if ok else "error")
             st.rerun()
     if owner:
@@ -428,7 +439,8 @@ def _marathon_block(m: dict, user: dict):
         c1, c2 = st.columns(2)
         with c1:
             if st.button("삭제 확정", key=f"mdel_ok_{mid}", type="primary", use_container_width=True):
-                ok, msg = db.delete_marathon(mid, user)
+                with st.spinner("대회를 삭제하고 있어요..."):
+                    ok, msg = db.delete_marathon(mid, user)
                 st.session_state.pop(f"confirm_del_mara_{mid}", None)
                 flash(msg, "success" if ok else "error")
                 st.rerun()

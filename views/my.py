@@ -21,11 +21,13 @@ def _settings(user: dict):
                 dept_custom = st.text_input("부서 직접 입력", value="" if known else user["department"])
             if st.form_submit_button("저장", use_container_width=True):
                 dept = dept_custom.strip() or "기타" if dept == "직접 입력" else dept
-                ok1, m1 = db.change_nickname(user["id"], nick)
-                ok2, m2 = db.change_department(user["id"], dept)
+                with st.spinner("프로필을 저장하고 있어요..."):
+                    ok1, m1 = db.change_nickname(user["id"], nick)
+                    ok2, m2 = db.change_department(user["id"], dept)
+                    if ok1 or ok2:
+                        st.session_state["user"] = db.refresh_user_session(user)
                 flash(m1 if not ok1 else m2, "success" if (ok1 and ok2) else "error")
                 if ok1 or ok2:
-                    st.session_state["user"] = db.refresh_user_session(user)
                     st.rerun()
 
     with st.expander("🔒 비밀번호 변경"):
@@ -37,13 +39,12 @@ def _settings(user: dict):
                 if new != new2:
                     flash("새 비밀번호가 서로 달라요.", "error")
                 else:
-                    ok, msg = db.change_password(user["id"], cur, new)
-                    if ok:
-                        # 비밀번호 변경 → 저장된 모든 로그인 세션과 쿠키를 폐기하고 다시 로그인
-                        session.end_all(user["id"])
-                        flash(msg, "success")
-                    else:
-                        flash(msg, "error")
+                    with st.spinner("비밀번호를 변경하고 있어요..."):
+                        ok, msg = db.change_password(user["id"], cur, new)
+                        if ok:
+                            # 비밀번호 변경 → 저장된 모든 로그인 세션과 쿠키를 폐기하고 다시 로그인
+                            session.end_all(user["id"])
+                    flash(msg, "success" if ok else "error")
                 st.rerun()
 
     with st.expander("❓ 비밀번호 찾기 보안 질문"):
@@ -51,7 +52,8 @@ def _settings(user: dict):
             q = st.selectbox("질문", SECURITY_QUESTIONS)
             a = st.text_input("답변")
             if st.form_submit_button("저장", use_container_width=True):
-                ok, msg = db.set_security_question(user["id"], q, a)
+                with st.spinner("보안 질문을 저장하고 있어요..."):
+                    ok, msg = db.set_security_question(user["id"], q, a)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 
@@ -69,7 +71,8 @@ def _settings(user: dict):
                     flash("'탈퇴'라고 정확히 입력해주세요.", "error")
                     st.rerun()
                 else:
-                    ok, msg = db.delete_own_account(user["id"], pw)
+                    with st.spinner("회원 탈퇴를 처리하고 있어요..."):
+                        ok, msg = db.delete_own_account(user["id"], pw)
                     if ok:
                         session.end()
                         flash(msg, "success")
@@ -118,9 +121,10 @@ def render(user: dict):
     with c1:
         if st.button("📅 오늘 출석 체크", key="my_attend", use_container_width=True,
                      disabled=db.has_checked_in(uid)):
-            ok, msg, _ = db.check_in(uid)
-            if ok:
-                db.evaluate_user_badges(user)
+            with st.spinner("출석을 기록하고 있어요..."):
+                ok, msg, _ = db.check_in(uid)
+                if ok:
+                    db.evaluate_user_badges(user)
             flash(msg, "success" if ok else "info")
             st.rerun()
     with c2:

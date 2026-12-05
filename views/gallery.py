@@ -26,10 +26,11 @@ def _upload_form(user: dict):
     if not file:
         flash("사진을 선택해주세요.", "error")
         return
-    ok, msg, _ = db.add_photo(user, file.read(), caption,
-                              "" if tag == "태그 없음" else tag, date_str.strftime("%Y-%m-%d"))
-    if ok:
-        db.evaluate_user_badges(user)
+    with st.spinner("사진을 올리고 있어요..."):
+        ok, msg, _ = db.add_photo(user, file.read(), caption,
+                                  "" if tag == "태그 없음" else tag, date_str.strftime("%Y-%m-%d"))
+        if ok:
+            db.evaluate_user_badges(user)
     flash(msg, "success" if ok else "error")
     if ok:
         st.rerun()
@@ -68,7 +69,8 @@ def _photo_card(p: dict, user: dict):
         if p["user_id"] == user["id"] or user.get("is_admin"):
             label = "🗑 내 사진 삭제" if p["user_id"] == user["id"] else "🗑 사진 삭제 (관리자)"
             if st.button(label, key=f"delphoto_{pid}", use_container_width=True):
-                ok, msg = db.delete_photo(pid, user)
+                with st.spinner("사진을 삭제하고 있어요..."):
+                    ok, msg = db.delete_photo(pid, user)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 

@@ -31,7 +31,8 @@ def _mission_block(user: dict):
 </div>
 """)
         if st.button("🎰 오늘의 미션 뽑기", type="primary", key="gacha_draw", use_container_width=True):
-            ok, msg, _ = db.draw_mission(user["id"])
+            with st.spinner("오늘의 미션을 뽑고 있어요..."):
+                ok, msg, _ = db.draw_mission(user["id"])
             flash(msg, "success" if ok else "info")
             st.rerun()
         return
@@ -53,9 +54,10 @@ def _mission_block(user: dict):
         label = "✅ 미션 완료 인증" if (status or kind == "manual") else "아직 조건을 못 채웠어요"
         if st.button(label, key="mission_done", use_container_width=True,
                      type="primary" if status else "secondary", disabled=not status):
-            ok, msg = db.complete_mission(user, manual=True)
+            with st.spinner("미션 완료를 확인하고 있어요..."):
+                ok, msg = db.complete_mission(user, manual=True)
+                new = db.evaluate_user_badges(user) if ok else []
             if ok:
-                new = db.evaluate_user_badges(user)
                 flash(msg + (f" · 새 뱃지 {len(new)}개 획득!" if new else ""), "success")
             else:
                 flash(msg, "error")
@@ -128,10 +130,11 @@ def render(user: dict):
             st.button("✅ 오늘 출석 완료", key="home_attend_done", disabled=True, use_container_width=True)
         else:
             if st.button("📅 출석 체크 (+15 EXP)", key="home_attend", type="primary", use_container_width=True):
-                ok, msg, _ = db.check_in(uid)
+                with st.spinner("출석을 기록하고 있어요..."):
+                    ok, msg, _ = db.check_in(uid)
+                    if ok:
+                        db.evaluate_user_badges(user)
                 flash(msg, "success" if ok else "info")
-                if ok:
-                    db.evaluate_user_badges(user)
                 st.rerun()
     with c2:
         if st.button("🏃 러닝 기록하기", key="home_run", use_container_width=True):

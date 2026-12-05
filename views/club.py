@@ -81,12 +81,14 @@ def _rival_tab(user: dict):
         c1, c2 = st.columns(2)
         with c1:
             if st.button("✅ 수락", key=f"acc_{p['_id']}", type="primary", use_container_width=True):
-                ok, msg = db.respond_rival(str(p["_id"]), user, True)
+                with st.spinner("라이벌 신청을 수락하고 있어요..."):
+                    ok, msg = db.respond_rival(str(p["_id"]), user, True)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
         with c2:
             if st.button("❌ 거절", key=f"rej_{p['_id']}", use_container_width=True):
-                ok, msg = db.respond_rival(str(p["_id"]), user, False)
+                with st.spinner("라이벌 신청을 정리하고 있어요..."):
+                    ok, msg = db.respond_rival(str(p["_id"]), user, False)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 
@@ -100,8 +102,9 @@ def _rival_tab(user: dict):
                 if r["is_challenger"]:
                     if st.button(f'⚡ {r["other_nickname"]}님과 즉시 매칭', key=f"imm_{r['doc']['_id']}",
                                  use_container_width=True):
-                        db.get_db().rivals.update_one({"_id": r["doc"]["_id"]},
-                                                      {"$set": {"status": "진행중", "accepted_at": logic.now_kst().replace(tzinfo=None)}})
+                        with st.spinner("라이벌 매칭을 시작하고 있어요..."):
+                            db.get_db().rivals.update_one({"_id": r["doc"]["_id"]},
+                                                          {"$set": {"status": "진행중", "accepted_at": logic.now_kst().replace(tzinfo=None)}})
                         flash("즉시 매칭! 이번 주 승부가 시작됐어요.")
                         st.rerun()
                     st.caption("상대가 수락하면 자동으로 집계가 시작돼요. 기다리지 않으려면 즉시 매칭으로 바꿀 수 있어요.")
@@ -121,7 +124,8 @@ def _rival_tab(user: dict):
                 mode = st.radio("매칭 방식", ["즉시 매칭 (바로 시작)", "정식 신청 (상대 수락 후 시작)"],
                                 horizontal=True)
                 if st.form_submit_button("⚔️ 지목하기", type="primary", use_container_width=True):
-                    ok, msg = db.pick_rival(user, labels[target], immediate=mode.startswith("즉시"))
+                    with st.spinner("라이벌을 지목하고 있어요..."):
+                        ok, msg = db.pick_rival(user, labels[target], immediate=mode.startswith("즉시"))
                     flash(msg, "success" if ok else "error")
                     if ok:
                         st.rerun()

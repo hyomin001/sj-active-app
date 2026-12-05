@@ -22,7 +22,8 @@ def _members(user: dict):
             c1, c2 = st.columns(2)
             with c1:
                 if st.button("🔑 비밀번호 초기화", key=f"reset_{u['_id']}", use_container_width=True):
-                    temp = db.admin_reset_password(str(u["_id"]))
+                    with st.spinner("임시 비밀번호를 만들고 있어요..."):
+                        temp = db.admin_reset_password(str(u["_id"]))
                     st.session_state[f"temp_pw_{u['_id']}"] = temp
             with c2:
                 if st.button("🗑 회원 삭제", key=f"deluser_{u['_id']}", use_container_width=True):
@@ -33,7 +34,8 @@ def _members(user: dict):
             if st.session_state.get(f"confirm_del_{u['_id']}"):
                 st.error("정말 삭제할까요? 기록·사진·메시지가 모두 사라집니다.")
                 if st.button("삭제 확정", key=f"deluser_ok_{u['_id']}", type="primary"):
-                    db.delete_user(str(u["_id"]))
+                    with st.spinner("회원을 삭제하고 있어요..."):
+                        db.delete_user(str(u["_id"]))
                     flash(f'{u["nickname"]} 회원을 삭제했어요.')
                     st.rerun()
 
@@ -47,7 +49,8 @@ def _members(user: dict):
                 reason = st.text_input("사유 (선택)", placeholder="예: 기록 오류 보정",
                                        key=f"adj_reason_{u['_id']}")
                 if st.form_submit_button("조정 적용", use_container_width=True):
-                    ok, msg = db.admin_adjust_user(str(u["_id"]), user, exp_delta, point_delta, reason)
+                    with st.spinner("EXP·포인트를 조정하고 있어요..."):
+                        ok, msg = db.admin_adjust_user(str(u["_id"]), user, exp_delta, point_delta, reason)
                     flash(msg, "success" if ok else "error")
                     if ok:
                         st.rerun()
@@ -102,17 +105,19 @@ def _runs(user: dict):
                 new_course = st.text_input("코스", value=r.get("course") or "", key=f"rc_{rid}")
                 new_memo = st.text_input("메모", value=r.get("memo") or "", key=f"rmemo_{rid}")
                 if st.form_submit_button("수정 저장", type="primary", use_container_width=True):
-                    ok, msg = db.admin_update_run(
-                        rid, user, distance_km=new_km,
-                        duration_sec=logic.parse_hms(new_h, new_m, new_s),
-                        new_date=new_date.isoformat(), course=new_course, memo=new_memo)
+                    with st.spinner("기록을 수정하고 EXP를 재정산하고 있어요..."):
+                        ok, msg = db.admin_update_run(
+                            rid, user, distance_km=new_km,
+                            duration_sec=logic.parse_hms(new_h, new_m, new_s),
+                            new_date=new_date.isoformat(), course=new_course, memo=new_memo)
                     flash(msg, "success" if ok else "error")
                     if ok:
                         st.rerun()
             st.caption(f'기록 시각 {r.get("created_at").strftime("%Y-%m-%d %H:%M") if r.get("created_at") else "-"}'
                        + (f' · 수정 {r["edited_by"]}' if r.get("edited_by") else ""))
             if st.button("🗑 이 기록 삭제", key=f"adm_delrun_{rid}", use_container_width=True):
-                ok, msg = db.admin_delete_run(rid, user)
+                with st.spinner("기록을 삭제하고 있어요..."):
+                    ok, msg = db.admin_delete_run(rid, user)
                 flash(msg, "success" if ok else "error")
                 st.rerun()
 
@@ -250,7 +255,8 @@ def _photo_storage():
                 st.session_state["clean_preview"] = db.cleanup_photos(keep_likes=int(keep_likes), dry_run=True)
         with c2:
             if st.button("정리 실행", key="clean_run_btn", type="primary", use_container_width=True):
-                res = db.cleanup_photos(keep_likes=int(keep_likes))
+                with st.spinner("사진을 정리하고 있어요..."):
+                    res = db.cleanup_photos(keep_likes=int(keep_likes))
                 flash(f'{res["deleted"]}장 정리 · {res["freed_bytes"] / 1024 / 1024:.1f}MB 확보')
                 st.rerun()
         preview = st.session_state.get("clean_preview")
