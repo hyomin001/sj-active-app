@@ -174,7 +174,7 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
     gap: 2px !important; overflow-x: auto !important; overflow-y: hidden !important;
     -webkit-overflow-scrolling: touch !important; touch-action: pan-x !important;
     overscroll-behavior-x: contain !important; scrollbar-width: none !important;
-    padding: 0 168px 0 0 !important;  /* 우측 하단 < Manage app 플로팅 버튼이 마지막 탭을 덮지 않게 */
+    padding: 0 180px 0 0 !important;  /* 우측 하단 플로팅 배지 · < Manage app 버튼(약 140~160px)이 마지막 탭을 덮지 않게 */
   }
   div[class*="st-key-mainnav"] div[data-testid="stHorizontalBlock"]::-webkit-scrollbar{
     display: none !important; height: 0 !important;

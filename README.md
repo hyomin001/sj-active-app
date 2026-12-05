@@ -108,7 +108,7 @@ Streamlit Cloud(`share.streamlit.io`)에 바로 배포할 수 있는 단일 앱�
 - 폭 390px 실기기에서 하단 바가 5개 탭만 보이고 `클럽 · MY`가 우측 하단 `< Manage app` 플로팅 버튼에 가려지던 문제 수정
 - 원인: 탭 컬럼이 `flex: 1 1 0`으로 줄어들어 `scrollWidth == clientWidth`가 되면서 `overflow-x: auto`가 아무 일도 하지 않았고(그래서 손가락 드래그도 안 됨), 내비 오른쪽 끝에 플로팅 버튼 자리가 없었습니다
 - 모바일(≤768px)에서 탭 폭을 60px로 고정하고 `overflow-x: auto` + `touch-action: pan-x` + `-webkit-overflow-scrolling: touch` + `overscroll-behavior-x: contain`으로 **손가락 좌우 드래그**가 되게 했습니다
-- 오른쪽 끝에 **168px 여백**을 두어 끝까지 밀었을 때 마지막 탭(`MY`)이 `< Manage app` 버튼에 절대 가려지지 않습니다 (데스크톱은 기존처럼 8탭 같은 폭)
+- 오른쪽 끝에 **180px 여백**을 두어 끝까지 밀었을 때 마지막 탭(`MY`)이 `< Manage app` 버튼에 절대 가려지지 않습니다 (데스크톱은 기존처럼 8탭 같은 폭)
 
 ### 2-1) 🃏 나의 러닝 카드 (v2.4.0)
 - [🏃 러닝] → [🃏 러닝 카드]에서 기록 한 건을 골라 **나의 러닝 카드**(1080×1920 PNG)를 만들고 바로 저장
