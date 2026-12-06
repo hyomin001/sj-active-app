@@ -246,7 +246,7 @@ def main():
         except Exception:
             pass
 
-    prog = db.get_progress(user["id"])
+    prog = db.get_progress(user["id"], fresh)
     unread = db.praise_unread_count(user["id"])
     pending_rivals = db.pending_rival_requests(user["id"])
     ui.md(ui.appbar(user, prog, unread, len(pending_rivals)))
@@ -304,7 +304,7 @@ def main():
                 st.rerun()
 
     # ---- 첫 로그인 웰컴 배너(닫으면 다시 보지 않음) ----
-    if st.session_state.get("page", "home") == "home" and not db.help_seen(user["id"]):
+    if st.session_state.get("page", "home") == "home" and not db.help_seen(user["id"], fresh):
         ui.md(ui.welcome_banner())
         wc1, wc2 = st.columns([1.3, 1])
         with wc1:

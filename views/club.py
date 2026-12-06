@@ -103,10 +103,10 @@ def _rival_tab(user: dict):
                     if st.button(f'⚡ {r["other_nickname"]}님과 즉시 매칭', key=f"imm_{r['doc']['_id']}",
                                  use_container_width=True):
                         with st.spinner("라이벌 매칭을 시작하고 있어요..."):
-                            db.get_db().rivals.update_one({"_id": r["doc"]["_id"]},
-                                                          {"$set": {"status": "진행중", "accepted_at": logic.now_kst().replace(tzinfo=None)}})
-                        flash("즉시 매칭! 이번 주 승부가 시작됐어요.")
-                        st.rerun()
+                            ok, msg = db.force_rival_match(str(r["doc"]["_id"]), user)
+                        flash(msg, "success" if ok else "error")
+                        if ok:
+                            st.rerun()
                     st.caption("상대가 수락하면 자동으로 집계가 시작돼요. 기다리지 않으려면 즉시 매칭으로 바꿀 수 있어요.")
                 else:
                     st.caption("위 '받은 라이벌 신청' 카드에서 수락하면 이번 주 승부가 시작돼요.")
@@ -114,7 +114,7 @@ def _rival_tab(user: dict):
         st.info("이번 주 라이벌이 아직 없어요. 아래에서 지목해보세요!")
 
     with st.expander("⚔️ 새 라이벌 지목", expanded=not active):
-        members = [u for u in db.list_users() if str(u["_id"]) != user["id"]]
+        members = [u for u in db.member_directory() if str(u["_id"]) != user["id"]]
         if not members:
             st.caption("지목할 멤버가 없어요.")
         else:
@@ -151,8 +151,7 @@ def _rival_tab(user: dict):
 
 
 # ---------------------------------------------------------------- 뱃지
-def _badge_tab(user: dict):
-    prog = db.get_progress(user["id"])
+def _badge_tab(user: dict, prog: dict):
     badges = db.badge_list(user["id"])
     owned = [b for b in badges if b["owned"]]
     ui.md(ui.section("🎖️ 나의 등급", f'{prog["grade"]["icon"]} {prog["grade"]["name"]}',
@@ -205,7 +204,7 @@ def _course_tab(user: dict):
 # ---------------------------------------------------------------- 정산기
 def _settle_tab(user: dict):
     ui.md(ui.section("🧾 정모 N빵 정산기", "총 금액과 참석자만 고르면 1인당 금액과 카톡 문구 완성"))
-    members = db.list_users()
+    members = db.member_directory()
     labels = {f'{u["nickname"]} · {u.get("department","")}': u["nickname"] for u in members}
     with st.form("settle_form"):
         title = st.text_input("모임 이름", placeholder="예: 12월 정기런 뒤풀이")
@@ -239,18 +238,19 @@ def _settle_tab(user: dict):
 
 def render(user: dict):
     feats = db.get_features()
+    prog = db.get_progress(user["id"])
     pending_count = len(db.pending_rival_requests(user["id"])) if feats.get("rival", True) else 0
     alert = (f'<span class="sj-chip coral sj-alert">🔔 라이벌 신청 {pending_count}건</span> '
              if pending_count else "")
     ui.md(ui.hero("CLUB MODE", "클럽 하우스", "챌린지 · 라이벌 · 뱃지 · 코스 · 정산까지 한곳에서",
-                        right=f'{alert}<span class="sj-chip volt">Lv.{db.get_progress(user["id"])["level"]}</span>'))
+                        right=f'{alert}<span class="sj-chip volt">Lv.{prog["level"]}</span>'))
     sections = [("🏁 챌린지", _challenge_tab)]
     if feats.get("rival", True):
         sections.append(("⚔️ 라이벌", _rival_tab))
-    sections += [("🎖️ 뱃지", _badge_tab), ("🗺️ 코스", _course_tab), ("🧾 정산기", _settle_tab)]
+    sections += [("🎖️ 뱃지", lambda u: _badge_tab(u, prog)), ("🗺️ 코스", _course_tab), ("🧾 정산기", _settle_tab)]
     if st.session_state.pop("club_section", None) == "rival":
         # 상단 알림·홈에서 "수락하러 가기"로 들어오면 라이벌 탭이 먼저 열리게 한다
-        sections.sort(key=lambda s: 0 if s[1] is _rival_tab else 1)
+        sections.sort(key=lambda s: 0 if s[0].endswith("라이벌") else 1)
     tabs = st.tabs([label for label, _fn in sections])
     for tab, (_label, fn) in zip(tabs, sections):
         with tab:

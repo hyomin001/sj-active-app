@@ -7,7 +7,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "SJ Active"
 APP_TAGLINE = "삼지전자 러닝 & 운동 동호회"
-APP_VERSION = "2.4.1"
+APP_VERSION = "2.5.0"
 DEFAULT_INVITE_CODE = "SJACTIVE"
 DEFAULT_CHALLENGE_TARGET_KM = 300.0
 

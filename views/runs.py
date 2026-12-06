@@ -122,8 +122,7 @@ def _record_form(user: dict):
         flash(msg, "error")
 
 
-def _card_maker(user: dict):
-    runs = db.my_runs(user["id"], limit=40)
+def _card_maker(user: dict, runs: list):
     if not runs:
         ui.md(ui.empty("🃏", "나의 러닝 카드로 만들 기록이 아직 없어요."))
         return
@@ -156,7 +155,7 @@ def render(user: dict):
     totals = db.user_totals(uid)
     month_km = sum(logic.to_float(r.get("distance_km"), 0) or 0
                    for r in db.my_runs(uid, limit=300) if logic.in_month(r["date"]))
-    streak = db.compute_user_stats(db.get_user_by_id(uid) or user)["current_streak"]
+    streak = db.compute_user_stats(db.user_profile(uid) or user)["current_streak"]
 
     ui.md(ui.hero("RUN LOG", "러닝 기록", "기록하면 EXP·포인트가 쌓이고 랭킹이 바뀝니다",
                         right=f'<span class="sj-chip volt">이번 달 {logic.fmt_km(month_km)}km</span>'))
@@ -203,9 +202,9 @@ def render(user: dict):
 
     with tab_mine:
         ui.md(ui.section("나의 러닝 카드", "1080×1920 PNG · 페이스별 5가지 테마"))
-        _card_maker(user)
-        st.write("")
         runs = db.my_runs(uid, limit=60)
+        _card_maker(user, runs[:40])
+        st.write("")
         if not runs:
             ui.md(ui.empty("👟", "아직 기록이 없어요. 첫 1km를 남겨보세요!"))
         else:

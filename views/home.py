@@ -102,10 +102,10 @@ def _rival_block(user: dict):
 
 def render(user: dict):
     uid = user["id"]
-    prog = db.get_progress(uid)
+    row = db.user_profile(uid) or user
+    prog = db.get_progress(uid, row)
     totals = db.user_totals(uid)
     summary = db.club_summary()
-    row = db.get_user_by_id(uid) or user
     stats = db.compute_user_stats(row)
     rv = db.rival_record(uid)
 

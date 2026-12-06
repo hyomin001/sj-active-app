@@ -13,6 +13,21 @@ Streamlit Cloud(`share.streamlit.io`)에 바로 배포할 수 있는 단일 앱�
 
 ## ✨ 주요 기능
 
+### 0) ⚡ 화면 전환·버튼 클릭 지연 개선 (v2.5.0)
+- Streamlit은 버튼을 누르거나 화면을 넘길 때마다 스크립트를 처음부터 다시 실행합니다. 그때마다 `views/*.py`가
+  회원 목록·전체 기록·랭킹·라이벌·뱃지 집계 등을 MongoDB Atlas에 **직접(캐시 없이) 20~70번** 다시 조회해,
+  네트워크 왕복이 쌓여 화면 전환에 5~10초가 걸렸습니다.
+- `utils/db.py`의 읽기 전용 조회에 **`@st.cache_data(ttl=20)`** 캐시를 붙였습니다(설정값은 60초, 사진 목록은 20초).
+  - 화면 전환 시 DB 왕복: **페이지당 30~77회 → 같은 세션 rerun 1~3회** (홈 기준). 한 화면을 그릴 때 같은 조회를
+    여러 번 하던 중복도 함께 정리했습니다(`club_summary`·`ranking_levels`·`users_map`·`compute_user_stats` 등).
+- **정합성**: 기록·회원·출석·미션·라이벌·대회·투표·톡방·대나무숲·사진·공지·설정 등 **모든 쓰기 함수 끝에서
+  `clear_read_cache()`**를 호출해 방금 바꾼 값이 다음 화면에 즉시 보입니다.
+  - `st.cache_data.clear()`(전체 캐시 삭제) 대신 이 모듈의 읽기 캐시만 비웁니다. 사진 바이트 캐시(1시간)까지 지우면
+    사진 좋아요 한 번에 갤러리 사진을 전부 다시 받아와야 하기 때문입니다.
+- **실시간·인증은 캐시하지 않습니다**: 톡방 메시지(5초 자동 새로고침), 로그인 시도·잠금(`locked_minutes`),
+  비밀번호·세션 관련 함수, 접속 현황(`presence`).
+- 테스트는 `tests/test_cache.py`에서 캐시 적중·쓰기 직후 반영(회귀)·톡방/잠금 비캐시를 검증합니다.
+
 ### 1) 동호회 전용 입장 & 회원
 - **초대코드**로만 가입 (코드의 기본값은 `SJACTIVE`지만, **운영 중에는 Secrets의 `CLUB_INVITE_CODE`로 반드시 바꿔 주세요** — 기본값을 아는 사람은 누구나 가입할 수 있습니다)
 - 아이디 / 비밀번호(**PBKDF2-HMAC-SHA256**, 200,000회) / 닉네임 / 소속팀(신호처리팀·SW팀·HW팀·기구팀·기타 또는 직접 입력)
@@ -140,7 +155,7 @@ sj-active-app/
 │   ├── loading.py              # 전역 로딩 오버레이(높이 0 컴포넌트 + parent DOM 감시)
 │   └── flash.py                # 화면 전환 후 1회 알림
 ├── assets/fonts/               # NanumGothic Regular/Bold (카드 렌더링용, 레포 포함)
-├── tests/                      # pytest 161개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·도움말·로딩 UI·모바일 내비·렌더링)
+├── tests/                      # pytest 178개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·도움말·로딩 UI·모바일 내비·렌더링·읽기 캐시)
 ├── docs/hyomin-landing-snippet.html  # hyomin-landing 4번째 카드 스니펫
 ├── .streamlit/config.toml      # 다크 테마
 ├── .streamlit/secrets.toml.example
@@ -212,9 +227,10 @@ streamlit run app.py
 
 ```bash
 python -m pytest tests -q
-# 161 passed
+# 178 passed
 ```
 
+- `tests/test_cache.py` — 읽기 캐시 적중(TTL 안에서는 DB를 다시 읽지 않음), 쓰기(기록·회원·출석·미션·라이벌·대회·톡방·사진·투표·설정) 직후 즉시 반영, 톡방·로그인 잠금은 비캐시, `st.cache_data.clear()` 안전성, AppTest 캐시 렌더
 - `tests/test_mobile_nav.py` — 모바일 하단 내비 CSS(탭 고정폭·가로 스크롤·터치 드래그·`Manage app` 여백)와 8개 탭 렌더 검증
 
 - `tests/test_logic.py` — 페이스/시간 변환, 레벨 곡선(총 52,470 EXP), 스트릭, 챌린지, N빵 정산, 라이벌 판정, 랭킹 동점 처리
@@ -244,7 +260,7 @@ python -m pytest tests -q
 
 ## 🛠 기술 스택
 
-- Python 3.12 / **Streamlit 1.41.1 (고정)** — 161개 테스트와 AppTest 화면 검증을 이 버전에서 통과해 배포 환경도 같은 버전으로 고정했습니다(버전이 바뀌면 중첩 expander·컴포넌트 동작이 달라질 수 있음).
+- Python 3.12 / **Streamlit 1.41.1 (고정)** — 178개 테스트와 AppTest 화면 검증을 이 버전에서 통과해 배포 환경도 같은 버전으로 고정했습니다(버전이 바뀌면 중첩 expander·컴포넌트 동작이 달라질 수 있음).
 - `extra-streamlit-components` (CookieManager) — 로그인 유지 쿠키- MongoDB Atlas (`pymongo`, `dnspython`)
 - Pillow (이미지 리사이즈·카드 렌더링)
 - 표준 라이브러리만으로 구현한 PBKDF2 인증 (별도 C 확장 불필요)

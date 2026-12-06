@@ -15,8 +15,7 @@ def _level_label(uid: str, users: dict) -> str:
     return f'<span class="sj-lv" style="font-size:9px;padding:1px 5px">Lv.{lv}</span>'
 
 
-def _messages_html(room: str, uid: str) -> str:
-    msgs = db.list_messages(room, 60)
+def _messages_html(msgs: list, uid: str) -> str:
     if not msgs:
         return ui.empty("💬", "아직 대화가 없어요. 첫 메시지를 남겨보세요!")
     umap = db.users_map([m["user_id"] for m in msgs])
@@ -34,8 +33,12 @@ def _messages_html(room: str, uid: str) -> str:
 def _room(room: str, user: dict):
     st.caption("5초마다 자동 새로고침돼요 · 새 메시지는 아래에 쌓입니다")
 
+    # 톡방 메시지는 실시간이 중요해 캐시하지 않는다. 대신 한 번만 읽어 화면·관리 목록에 함께 쓴다.
+    msgs = db.list_messages(room, 100)
+    recent = msgs[-60:]
+
     def draw():
-        ui.md(_messages_html(room, user["id"]))
+        ui.md(_messages_html(recent, user["id"]))
 
     # 메시지 영역만 fragment로 자동 갱신(입력 중인 글자가 지워지지 않도록 입력창은 밖에 둔다)
     if hasattr(st, "fragment"):
@@ -63,7 +66,7 @@ def _room(room: str, user: dict):
             st.rerun()
 
     with st.expander("🗑 내 메시지 관리"):
-        mine = [m for m in db.list_messages(room, 100) if m["user_id"] == user["id"]][-10:][::-1]
+        mine = [m for m in msgs if m["user_id"] == user["id"]][-10:][::-1]
         if not mine:
             st.caption("삭제할 내 메시지가 없어요.")
         else:
@@ -79,20 +82,20 @@ def _room(room: str, user: dict):
         with st.expander("🛠 관리자 · 메시지 삭제"):
             st.caption("관리자는 모든 회원의 메시지를 삭제할 수 있어요. "
                        "삭제하면 그 메시지로 받은 EXP·포인트도 함께 회수됩니다.")
-            msgs = list(reversed(db.list_messages(room, 100)))
-            if not msgs:
+            room_msgs = list(reversed(msgs))
+            if not room_msgs:
                 st.caption("이 톡방에 삭제할 메시지가 없어요.")
             else:
                 options = []
-                for m in msgs:
+                for m in room_msgs:
                     when = m["created_at"].strftime("%m/%d %H:%M") if m.get("created_at") else ""
                     body = (m.get("text") or "").replace("\n", " ")[:24]
                     options.append(f'{when} · {m.get("nickname","")} · {body}')
-                pick = st.selectbox("메시지 선택", range(len(msgs)),
+                pick = st.selectbox("메시지 선택", range(len(room_msgs)),
                                     format_func=lambda i: options[i], key=f"adm_pick_{room}")
                 if st.button("선택한 메시지 삭제", key=f"adm_delmsg_{room}", type="primary",
                              use_container_width=True):
-                    ok, msg = db.delete_message(str(msgs[pick]["_id"]), user)
+                    ok, msg = db.delete_message(str(room_msgs[pick]["_id"]), user)
                     flash(msg, "success" if ok else "error")
                     st.rerun()
 

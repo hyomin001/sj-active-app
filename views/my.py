@@ -83,7 +83,7 @@ def _settings(user: dict):
 
 def render(user: dict):
     uid = user["id"]
-    row = db.get_user_by_id(uid) or user
+    row = db.user_profile(uid) or user
     prog = db.get_progress(uid)
     stats = db.compute_user_stats(row)
     badges = db.badge_list(uid)

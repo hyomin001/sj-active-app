@@ -8,6 +8,7 @@
 """
 from __future__ import annotations
 
+import functools
 import hashlib
 import io
 import random
@@ -58,11 +59,84 @@ FEATURE_KEYS = {"ranking": "랭킹", "rival": "라이벌", "race": "이번 달 �
 _TEST_DB = None
 
 
+# ============================================================
+# 읽기 캐시
+# ============================================================
+# 화면을 넘기거나 버튼을 누를 때마다 Streamlit이 스크립트를 처음부터 다시 실행하기 때문에,
+# 같은 읽기 전용 조회(회원 목록·랭킹·기록 집계 등)를 한 번의 클릭에 20~30번씩 MongoDB Atlas로
+# 다시 보내 네트워크 왕복이 쌓였다. 아래 캐시로 짧은 TTL 동안 결과를 재사용하고,
+# 쓰기(write)가 일어나면 clear_read_cache()로 즉시 비워 방금 바꾼 값이 바로 보이게 한다.
+READ_CACHE_TTL = 20        # 초. 다른 회원의 새 기록이 화면에 뜨기까지의 최대 지연
+SETTING_CACHE_TTL = 60     # 초. 챌린지 목표·기능 ON/OFF 처럼 거의 바뀌지 않는 설정
+_CACHE_FORCE = False       # 테스트에서 캐시 경로 자체(적중·무효화)를 검증할 때만 True
+_READ_CACHES: list = []    # clear_read_cache()가 비울 st.cache_data 래퍼 목록
+
+
 def set_db_for_test(db):
     """단위 테스트에서 mongomock DB를 주입하기 위한 훅."""
     global _TEST_DB
     _TEST_DB = db
     return db
+
+
+def set_cache_force_for_test(enabled: bool = True) -> None:
+    """테스트에서 캐시 경로를 켜고 끄는 스위치(운영 코드는 호출하지 않는다)."""
+    global _CACHE_FORCE
+    _CACHE_FORCE = bool(enabled)
+    clear_read_cache()
+
+
+def read_cache_active() -> bool:
+    """지금 읽기 캐시를 쓸 수 있는지.
+
+    테스트용 DB(mongomock)가 주입된 동안에는 테스트끼리 데이터가 섞이지 않도록 캐시를
+    건너뛴다. 테스트가 캐시 동작 자체를 확인할 때는 set_cache_force_for_test(True)를 쓴다.
+    """
+    return _TEST_DB is None or _CACHE_FORCE
+
+
+def _read_cached(ttl: float = READ_CACHE_TTL, max_entries: int = 256):
+    """읽기 전용 조회에 st.cache_data(ttl=…)를 붙이는 데코레이터.
+
+    - 같은 인자로 다시 부르면 TTL 안에서는 MongoDB를 다시 조회하지 않는다.
+    - Streamlit 런타임 밖(단위 테스트·스크립트)이나 캐시 오류가 나면 원본 함수로 폴백한다.
+    - 쓰기 함수 끝의 clear_read_cache()가 이 캐시도 함께 비운다(정합성).
+    """
+    def deco(fn):
+        cached = st.cache_data(ttl=ttl, max_entries=max_entries, show_spinner=False)(fn)
+        _READ_CACHES.append(cached)
+
+        @functools.wraps(fn)
+        def wrapper(*args, **kwargs):
+            if not read_cache_active():
+                return fn(*args, **kwargs)
+            try:
+                return cached(*args, **kwargs)
+            except Exception:
+                return fn(*args, **kwargs)
+
+        wrapper.cache_backend = cached  # noqa: attr-defined  (테스트·디버깅에서 캐시 직접 비울 때)
+        return wrapper
+    return deco
+
+
+def clear_read_cache() -> None:
+    """읽기 조회 캐시를 모두 비운다. 모든 쓰기(write) 함수 끝에서 호출한다.
+
+    st.cache_data.clear()를 그대로 쓰지 않는 이유: 사진 바이트 캐시(_photo_bytes_cached,
+    1시간)와 로딩 관련 캐시까지 함께 지워져, 사진 좋아요 한 번에 갤러리 사진을 전부
+    다시 받아오게 된다. 그래서 이 모듈의 읽기 조회 캐시만 골라서 비운다.
+    (st.cache_data.clear() 자체는 테스트 환경에서도 안전하게 동작한다 — tests/test_cache.py)
+
+    캐시를 비우지 않는 쓰기는 의도적이다: touch_presence(매 렌더 갱신 → 비우면 캐시가 의미 없음),
+    create_session/revoke_session/revoke_all_sessions(세션은 캐시하지 않음),
+    _record_auth_failure/clear_auth_failures(로그인 잠금은 항상 실제 DB를 읽어야 함).
+    """
+    for cached in _READ_CACHES:
+        try:
+            cached.clear()
+        except Exception:
+            pass
 
 
 def _secret(key: str, default=None):
@@ -164,6 +238,7 @@ def is_admin(username: str) -> bool:
     return username in admin_usernames()
 
 
+@_read_cached(SETTING_CACHE_TTL)
 def get_setting(key: str, default=None):
     doc = get_db().settings.find_one({"_id": key})
     return doc.get("value", default) if doc else default
@@ -171,8 +246,10 @@ def get_setting(key: str, default=None):
 
 def set_setting(key: str, value):
     get_db().settings.update_one({"_id": key}, {"$set": {"value": value}}, upsert=True)
+    clear_read_cache()
 
 
+@_read_cached(SETTING_CACHE_TTL)
 def get_challenge() -> dict:
     raw = get_setting("challenge", {}) or {}
     return {
@@ -185,6 +262,7 @@ def set_challenge(target_km, month: Optional[str] = None):
     set_setting("challenge", {"month": month or logic.month_key(), "target_km": float(target_km)})
 
 
+@_read_cached(SETTING_CACHE_TTL)
 def get_features() -> dict:
     """관리자 ON/OFF 설정. 키가 없으면 기본값 ON(기존 화면 그대로)."""
     raw = get_setting("features", {}) or {}
@@ -371,6 +449,7 @@ def create_user(username, password, nickname, department, security_question, sec
         get_db().users.insert_one(doc)
     except DuplicateKeyError:
         return False, "이미 사용 중인 아이디 또는 닉네임이에요."
+    clear_read_cache()
     return True, "회원가입 완료! 이제 로그인해주세요."
 
 
@@ -402,6 +481,16 @@ def get_user_by_id(user_id):
     return get_db().users.find_one({"_id": oid})
 
 
+@_read_cached()
+def user_profile(user_id) -> Optional[dict]:
+    """화면 표시용 회원 문서. 비밀번호·보안질문 해시는 빼고 캐싱한다."""
+    oid = _oid(user_id)
+    if not oid:
+        return None
+    return get_db().users.find_one(
+        {"_id": oid}, {"salt": 0, "pw_hash": 0, "security_answer_salt": 0, "security_answer_hash": 0})
+
+
 def get_user_row(user: dict) -> dict:
     """세션에 넣을 최소 사용자 정보(닉네임/부서 포함)."""
     return {
@@ -419,12 +508,29 @@ def refresh_user_session(user: dict) -> dict:
 
 
 def list_users(limit: int = 500) -> list:
+    """전체 회원 문서(관리자 화면 전용). 비밀번호 해시까지 필요할 때만 쓴다."""
     return list(get_db().users.find().sort("join_order", ASCENDING).limit(limit))
+
+
+@_read_cached()
+def member_directory(limit: int = 500) -> list:
+    """랭킹·라이벌·N빵·칭찬 화면이 쓰는 회원 목록(민감한 컬럼은 읽지 않는다).
+
+    화면 전환·버튼 클릭 때마다 같은 목록을 다시 받아오게 되어 있어 캐진다.
+    """
+    return list(get_db().users.find(
+        {}, {"nickname": 1, "department": 1, "exp": 1, "points": 1, "join_order": 1}
+    ).sort("join_order", ASCENDING).limit(limit))
 
 
 def users_map(user_ids: Iterable[str]) -> dict:
     """{id_str: {nickname, department, exp, points}}"""
-    oids = [o for o in (_oid(i) for i in set(user_ids)) if o]
+    return _users_map_cached(tuple(sorted({str(i) for i in user_ids})))
+
+
+@_read_cached()
+def _users_map_cached(user_ids: tuple) -> dict:
+    oids = [o for o in (_oid(i) for i in user_ids) if o]
     if not oids:
         return {}
     return {
@@ -446,6 +552,7 @@ def change_nickname(user_id, new_nickname):
     if other and str(other["_id"]) != str(user_id):
         return False, "이미 사용 중인 닉네임이에요."
     get_db().users.update_one({"_id": ObjectId(str(user_id))}, {"$set": {"nickname": new_nickname}})
+    clear_read_cache()
     return True, "닉네임을 변경했어요."
 
 
@@ -453,6 +560,7 @@ def change_department(user_id, department):
     if department not in DEPARTMENTS:
         return False, "올바른 부서를 선택해주세요."
     get_db().users.update_one({"_id": ObjectId(str(user_id))}, {"$set": {"department": department}})
+    clear_read_cache()
     return True, "소속팀을 변경했어요."
 
 
@@ -469,6 +577,7 @@ def change_password(user_id, current_password, new_password):
     get_db().users.update_one({"_id": user["_id"]}, {"$set": {"salt": salt, "pw_hash": pw_hash}})
     # 비밀번호가 바뀌면 저장된 로그인 세션은 모두 폐기한다
     revoke_all_sessions(user_id)
+    clear_read_cache()
     return True, "비밀번호를 변경했어요. 보안을 위해 다시 로그인해주세요."
 
 
@@ -499,7 +608,27 @@ def reset_password_with_security(username, answer, new_password):
     salt, pw_hash = hash_password(new_password)
     get_db().users.update_one({"_id": user["_id"]}, {"$set": {"salt": salt, "pw_hash": pw_hash}})
     revoke_all_sessions(user["_id"])
+    clear_read_cache()
     return True, "비밀번호를 재설정했어요. 새 비밀번호로 로그인해주세요."
+
+
+def set_security_question(user_id, question, answer):
+    """비밀번호 찾기 보안 질문·답변 저장(답변은 해시로만 남긴다)."""
+    question = (question or "").strip()
+    answer = (answer or "").strip()
+    if not question or not answer:
+        return False, "질문과 답변을 모두 입력해주세요."
+    oid = _oid(user_id)
+    if not oid:
+        return False, "회원 정보를 찾을 수 없어요."
+    salt, answer_hash = hash_password(answer.lower())
+    get_db().users.update_one({"_id": oid}, {"$set": {
+        "security_question": question,
+        "security_answer_salt": salt,
+        "security_answer_hash": answer_hash,
+    }})
+    clear_read_cache()
+    return True, "보안 질문을 저장했어요."
 
 
 def admin_reset_password(user_id):
@@ -512,6 +641,7 @@ def admin_reset_password(user_id):
     get_db().users.update_one({"_id": ObjectId(str(user_id))},
                               {"$set": {"salt": salt, "pw_hash": pw_hash}})
     revoke_all_sessions(user_id)
+    clear_read_cache()
     return temp
 
 
@@ -535,6 +665,7 @@ def delete_user(user_id):
     db.sessions.delete_many({"user_id": uid})
     if user:
         db.notices.delete_many({"created_by": uid})
+    clear_read_cache()
     return True
 
 
@@ -569,6 +700,7 @@ def admin_adjust_user(user_id, admin: dict, exp: int = 0, point: int = 0, reason
         "reason": (reason or "").strip()[:120], "by": admin.get("nickname", ""),
         "created_at": _now(),
     })
+    clear_read_cache()
     return True, f'EXP {exp_delta:+d} · 포인트 {point_delta:+d} 조정했어요.'
 
 
@@ -613,9 +745,11 @@ def add_exp(user_id, exp: int = 0, point: int = 0, kind: str = "", dedupe: str =
         return False, None
     get_db().users.update_one({"_id": ObjectId(uid)}, {"$inc": {"exp": int(exp), "points": int(point)}})
     user = get_db().users.find_one({"_id": ObjectId(uid)}, {"exp": 1}) or {}
+    clear_read_cache()
     return True, logic.level_info(user.get("exp", 0))
 
 
+@_read_cached()
 def daily_exp_count(user_id, kind: str) -> int:
     """오늘(KST) 해당 종류로 EXP를 받은 횟수."""
     since = datetime.fromisoformat(logic.today_kst() + "T00:00:00")
@@ -652,16 +786,19 @@ def _revoke_exp(user_id, dedupe: str) -> tuple[int, int]:
         new_point = max(0, int(user.get("points", 0) or 0) - point_back)
         db.users.update_one({"_id": oid}, {"$set": {"exp": new_exp, "points": new_point}})
     db.exp_log.delete_one({"_id": doc["_id"]})
+    clear_read_cache()
     return exp_back, point_back
 
 
-def get_progress(user_id) -> dict:
-    user = get_user_by_id(user_id) or {}
-    info = logic.level_info(user.get("exp", 0))
-    info["points"] = user.get("points", 0)
+def get_progress(user_id, user: Optional[dict] = None) -> dict:
+    """레벨·EXP 진행도. 이미 읽어 둔 회원 문서가 있으면 넘겨서 중복 조회를 피한다."""
+    doc = user if isinstance(user, dict) and "exp" in user else (get_user_by_id(user_id) or {})
+    info = logic.level_info(doc.get("exp", 0))
+    info["points"] = doc.get("points", 0)
     return info
 
 
+@_read_cached()
 def get_exp_history(user_id, limit: int = 30) -> list:
     return list(get_db().exp_log.find({"user_id": str(user_id)}).sort("created_at", DESCENDING).limit(limit))
 
@@ -678,15 +815,18 @@ def check_in(user_id) -> tuple[bool, str, int]:
     add_exp(user_id, 15, 5, kind="attendance", dedupe=f"attendance:{today}")
     dates = [a["date"] for a in get_db().attendance.find({"user_id": str(user_id)}, {"date": 1})]
     streak = logic.streak_from_dates(dates, today)
+    clear_read_cache()
     return True, f"출석 체크 완료! +15 EXP (연속 {streak}일)", streak
 
 
+@_read_cached()
 def has_checked_in(user_id, date: Optional[str] = None) -> bool:
     return get_db().attendance.find_one(
         {"user_id": str(user_id), "date": date or logic.today_kst()}
     ) is not None
 
 
+@_read_cached()
 def attendance_count(user_id) -> int:
     return get_db().attendance.count_documents({"user_id": str(user_id)})
 
@@ -726,6 +866,7 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
     }
     res = get_db().runs.insert_one(doc)
     rid = str(res.inserted_id)
+    clear_read_cache()
     exp, point = logic.run_rewards(km)
     awarded, _lv = _add_exp_capped(user["id"], exp, point, kind="run", dedupe=f"run:{rid}")
     if share_chat:
@@ -752,6 +893,7 @@ def delete_run(user_id, run_id):
     if not res.deleted_count:
         return False, "기록을 찾을 수 없어요."
     _revoke_exp(uid, f"run:{oid}")
+    clear_read_cache()
     return True, "기록을 삭제했어요."
 
 
@@ -858,6 +1000,7 @@ def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, n
                 "points": max(0, int(user.get("points", 0) or 0) + diff_point),
             }})
     tail = f' · 페이스 {logic.fmt_pace(pace)}/km'
+    clear_read_cache()
     if diff_exp or diff_point:
         tail += f" · EXP·포인트 {diff_exp:+d}/{diff_point:+d} 재정산"
     return True, "기록을 수정했어요" + tail
@@ -876,13 +1019,16 @@ def admin_delete_run(run_id, admin: dict):
     if not res.deleted_count:
         return False, "기록을 찾을 수 없어요."
     _revoke_exp(run["user_id"], f"run:{oid}")
+    clear_read_cache()
     return True, f'{run.get("nickname", "회원")}님의 {logic.fmt_km(run.get("distance_km"))}km 기록을 삭제하고 EXP·포인트를 회수했어요.'
 
 
+@_read_cached()
 def my_runs(user_id, limit: int = 50) -> list:
     return list(get_db().runs.find({"user_id": str(user_id)}).sort("date", DESCENDING).limit(limit))
 
 
+@_read_cached()
 def all_runs(limit: int = 500) -> list:
     return list(get_db().runs.find().sort("date", DESCENDING).limit(limit))
 
@@ -895,6 +1041,7 @@ def run_dates(user_id) -> list:
     return [r["date"] for r in get_db().runs.find({"user_id": str(user_id)}, {"date": 1})]
 
 
+@_read_cached()
 def user_totals(user_id) -> dict:
     runs = list(get_db().runs.find({"user_id": str(user_id)}))
     total = sum(logic.to_float(r.get("distance_km"), 0) or 0 for r in runs)
@@ -907,6 +1054,7 @@ def user_totals(user_id) -> dict:
     }
 
 
+@_read_cached()
 def month_km_by_user(month: Optional[str] = None) -> dict:
     """{user_id: 이번 달 누적 km}"""
     key = month or logic.month_key()
@@ -916,6 +1064,7 @@ def month_km_by_user(month: Optional[str] = None) -> dict:
     return out
 
 
+@_read_cached()
 def week_km_by_user(week_start: Optional[str] = None) -> dict:
     start = week_start or logic.week_key()
     monday = logic.parse_date(start)
@@ -926,6 +1075,7 @@ def week_km_by_user(week_start: Optional[str] = None) -> dict:
     return out
 
 
+@_read_cached()
 def week_best_pace(user_id, week_start: Optional[str] = None):
     monday = logic.parse_date(week_start or logic.week_key())
     sunday = (monday + timedelta(days=6)).isoformat()
@@ -940,6 +1090,7 @@ def week_best_pace(user_id, week_start: Optional[str] = None):
     return min(paces) if paces else None
 
 
+@_read_cached()
 def ranking_month_distance(month: Optional[str] = None, limit: int = 100) -> list:
     km = month_km_by_user(month)
     users = users_map(km.keys())
@@ -951,6 +1102,7 @@ def ranking_month_distance(month: Optional[str] = None, limit: int = 100) -> lis
     return logic.rank_rows(rows, "km")[:limit]
 
 
+@_read_cached()
 def ranking_month_count(month: Optional[str] = None, limit: int = 100) -> list:
     """이번 달 러닝 기록 횟수 랭킹."""
     key = month or logic.month_key()
@@ -966,6 +1118,7 @@ def ranking_month_count(month: Optional[str] = None, limit: int = 100) -> list:
     return logic.rank_rows(rows, "runs")[:limit]
 
 
+@_read_cached()
 def ranking_total_count(limit: int = 100) -> list:
     """전체 기간 러닝 기록 횟수 랭킹."""
     counts = {}
@@ -980,6 +1133,7 @@ def ranking_total_count(limit: int = 100) -> list:
     return logic.rank_rows(rows, "runs")[:limit]
 
 
+@_read_cached()
 def ranking_total_distance(limit: int = 100) -> list:
     totals = {}
     for r in get_db().runs.find({}, {"user_id": 1, "distance_km": 1}):
@@ -993,6 +1147,7 @@ def ranking_total_distance(limit: int = 100) -> list:
     return logic.rank_rows(rows, "km")[:limit]
 
 
+@_read_cached()
 def ranking_best_pace(min_km: float = 3.0, limit: int = 100) -> list:
     best = {}
     for r in get_db().runs.find({"pace_sec": {"$gt": 0}}):
@@ -1012,6 +1167,7 @@ def ranking_best_pace(min_km: float = 3.0, limit: int = 100) -> list:
     return logic.rank_rows(rows, "pace_sec", reverse=False)[:limit]
 
 
+@_read_cached()
 def ranking_levels(limit: int = 100) -> list:
     rows = []
     for u in get_db().users.find({}, {"nickname": 1, "department": 1, "exp": 1, "points": 1}):
@@ -1028,6 +1184,7 @@ def ranking_levels(limit: int = 100) -> list:
     return rows[:limit]
 
 
+@_read_cached()
 def dept_month_stats(month: Optional[str] = None) -> list:
     km = month_km_by_user(month)
     users = users_map(km.keys())
@@ -1042,6 +1199,7 @@ def dept_month_stats(month: Optional[str] = None) -> list:
     return rows
 
 
+@_read_cached()
 def weekly_mvp(week_start: Optional[str] = None) -> Optional[dict]:
     """이번 주 MVP: 거리(10점/km) + 기록 횟수(5점) + 참여(투표3·사진3·칭찬2)."""
     start = week_start or logic.week_key()
@@ -1074,6 +1232,7 @@ def weekly_mvp(week_start: Optional[str] = None) -> Optional[dict]:
     }
 
 
+@_read_cached()
 def heatmap_days(user_id, weeks: int = 14) -> dict:
     """최근 N주 날짜별 km {YYYY-MM-DD: km} (14주 히트맵)."""
     today = logic.now_kst().date()
@@ -1088,6 +1247,7 @@ def heatmap_days(user_id, weeks: int = 14) -> dict:
 # ============================================================
 # 오늘의 미션 가챠
 # ============================================================
+@_read_cached()
 def get_daily_mission(user_id, date: Optional[str] = None):
     return get_db().missions.find_one({"user_id": str(user_id), "date": date or logic.today_kst()})
 
@@ -1107,9 +1267,11 @@ def draw_mission(user_id):
         get_db().missions.insert_one(doc)
     except DuplicateKeyError:
         return False, "오늘 미션은 이미 뽑았어요!", get_daily_mission(user_id, today)
+    clear_read_cache()
     return True, f"오늘의 미션: {mission['emoji']} {mission['title']}", get_daily_mission(user_id, today)
 
 
+@_read_cached()
 def _today_runs(user_id):
     return list(get_db().runs.find({"user_id": str(user_id), "date": logic.today_kst()}))
 
@@ -1187,9 +1349,11 @@ def complete_mission(user: dict, manual: bool = False):
     get_db().missions.update_one({"_id": rec["_id"]}, {"$set": {"done_at": _now(), "manual": manual}})
     add_exp(user["id"], mission["exp"], mission["point"], kind="mission",
             dedupe=f"mission:{user['id']}:{today}")
+    clear_read_cache()
     return True, f"{mission['emoji']} 미션 완료! +{mission['exp']} EXP / +{mission['point']}P"
 
 
+@_read_cached()
 def mission_done_count(user_id) -> int:
     return get_db().missions.count_documents({"user_id": str(user_id), "done_at": {"$ne": None}})
 
@@ -1235,6 +1399,7 @@ def add_photo(user: dict, raw: bytes, caption: str, meet_tag: str = "", date_str
         "pinned": False, "created_at": _now(),
     }
     res = get_db().photos.insert_one(doc)
+    clear_read_cache()
     awarded, _lv = _add_exp_capped(user["id"], 25, 10, kind="photo", dedupe=f"photo:{res.inserted_id}")
     # 저장 한도를 넘으면 오래된 사진부터 자동 정리(좋아요 많은·고정 사진은 보존)
     try:
@@ -1247,6 +1412,7 @@ def add_photo(user: dict, raw: bytes, caption: str, meet_tag: str = "", date_str
     return True, "사진을 올렸어요! (오늘 사진 EXP 한도 도달)", str(res.inserted_id)
 
 
+@_read_cached()
 def list_photos(meet_tag: str = "", month: str = "", date_str: str = "", limit: int = 40) -> list:
     q = {}
     if meet_tag and meet_tag != "전체":
@@ -1283,6 +1449,7 @@ def photo_bytes(photo_id):
         return _photo_bytes_uncached(pid)
 
 
+@_read_cached()
 def photo_tags() -> list:
     return sorted([t for t in get_db().photos.distinct("meet_tag") if t])
 
@@ -1298,8 +1465,10 @@ def toggle_photo_like(photo_id, user_id):
     uid = str(user_id)
     if uid in likes:
         get_db().photos.update_one({"_id": oid}, {"$pull": {"likes": uid}})
+        clear_read_cache()
         return False, len(likes) - 1
     get_db().photos.update_one({"_id": oid}, {"$addToSet": {"likes": uid}})
+    clear_read_cache()
     return True, len(likes) + 1
 
 
@@ -1315,6 +1484,7 @@ def add_photo_comment(photo_id, user: dict, text: str):
     res = get_db().photos.update_one({"_id": oid}, {"$push": {"comments": comment}})
     if not res.modified_count:
         return False, "사진을 찾을 수 없어요."
+    clear_read_cache()
     awarded, _lv = _add_exp_capped(user["id"], 5, 2, kind="comment",
                                    dedupe=f"pcomment:{comment['_id']}")
     return True, ("댓글을 남겼어요. +5 EXP" if awarded else "댓글을 남겼어요. (오늘 댓글 EXP 한도 도달)")
@@ -1330,6 +1500,7 @@ def set_photo_pinned(photo_id, user: dict, pinned: bool):
     res = get_db().photos.update_one({"_id": oid}, {"$set": {"pinned": bool(pinned)}})
     if not res.matched_count:
         return False, "사진을 찾을 수 없어요."
+    clear_read_cache()
     return True, ("사진을 고정했어요. 용량 정리에서 제외됩니다." if pinned else "사진 고정을 해제했어요.")
 
 
@@ -1342,6 +1513,7 @@ def delete_photo(photo_id, user: dict):
         return False, "내 사진만 삭제할 수 있어요."
     get_db().photos.delete_one({"_id": oid})
     _revoke_exp(doc["user_id"], f"photo:{oid}")
+    clear_read_cache()
     try:
         _photo_bytes_cached.clear()
     except Exception:
@@ -1365,6 +1537,7 @@ def delete_photo_comment(photo_id, comment_id, user: dict):
         return False, "내 댓글 또는 관리자만 삭제할 수 있어요."
     get_db().photos.update_one({"_id": oid}, {"$pull": {"comments": {"_id": cid}}})
     _revoke_exp(comment.get("user_id"), f"pcomment:{cid}")
+    clear_read_cache()
     return True, "댓글을 삭제했어요."
 
 
@@ -1384,6 +1557,7 @@ def _photo_size(doc: dict) -> int:
     return int(size or 0)
 
 
+@_read_cached(SETTING_CACHE_TTL)
 def photo_storage_stats() -> dict:
     """사진 총 용량과 한도 대바 사용률(관리자 게이지용)."""
     db = get_db()
@@ -1437,6 +1611,7 @@ def cleanup_photos(target_bytes: Optional[int] = None, keep_likes: int = 3,
         freed += size
         deleted += 1
     if not dry_run and deleted:
+        clear_read_cache()
         try:
             _photo_bytes_cached.clear()
         except Exception:
@@ -1470,6 +1645,7 @@ def create_event(user: dict, title, type_, date_str, time_str, place, descriptio
     }
     res = get_db().events.insert_one(doc)
     eid = str(res.inserted_id)
+    clear_read_cache()
     if share_chat:
         send_message("번개모집톡", user,
                      f"새 일정 — {doc['type']} · {date_str[5:]} {doc['time']} · {title}"
@@ -1478,11 +1654,13 @@ def create_event(user: dict, title, type_, date_str, time_str, place, descriptio
     return True, "일정을 등록했어요.", eid
 
 
+@_read_cached()
 def list_events(include_past: bool = True, limit: int = 50) -> list:
     q = {} if include_past else {"date": {"$gte": logic.today_kst()}}
     return list(get_db().events.find(q).sort("date", ASCENDING).limit(limit))
 
 
+@_read_cached()
 def upcoming_events(limit: int = 5) -> list:
     return list(get_db().events.find({"date": {"$gte": logic.today_kst()}}).sort("date", ASCENDING).limit(limit))
 
@@ -1500,6 +1678,7 @@ def delete_event(event_id, user: dict):
         return False, "만든 사람 또는 관리자만 삭제할 수 있어요."
     get_db().events.delete_one({"_id": ev["_id"]})
     get_db().votes.delete_many({"event_id": str(event_id)})
+    clear_read_cache()
     return True, "일정을 삭제했어요."
 
 
@@ -1516,17 +1695,21 @@ def cast_vote(event_id, user: dict, picks: dict, rsvp: str):
     get_db().votes.update_one({"event_id": str(event_id), "user_id": user["id"]},
                               {"$set": doc, "$setOnInsert": {"created_at": _now()}}, upsert=True)
     add_exp(user["id"], 20, 10, kind="vote", dedupe=f"vote:{event_id}:{user['id']}")
+    clear_read_cache()
     return True, "투표를 저장했어요! +20 EXP"
 
 
+@_read_cached()
 def get_my_vote(event_id, user_id):
     return get_db().votes.find_one({"event_id": str(event_id), "user_id": str(user_id)})
 
 
+@_read_cached()
 def event_votes(event_id) -> list:
     return list(get_db().votes.find({"event_id": str(event_id)}).sort("updated_at", DESCENDING))
 
 
+@_read_cached()
 def event_tally(event_id) -> dict:
     """{option_name: [닉네임...]} + RSVP별 명단."""
     votes = event_votes(event_id)
@@ -1555,9 +1738,11 @@ def check_event_attendance(event_id, user: dict):
                           "created_at": _now()}},
         upsert=True)
     added, _ = add_exp(user["id"], 30, 15, kind="attend", dedupe=f"attend:{event_id}:{user['id']}")
+    clear_read_cache()
     return (True, "참석 체크 완료! +30 EXP") if added else (True, "이미 참석 체크를 했어요.")
 
 
+@_read_cached()
 def meet_attended_count(user_id) -> int:
     events = {str(e["_id"]): e for e in get_db().events.find({"type": "정기모임", "date": {"$lte": logic.today_kst()}})}
     cnt = 0
@@ -1572,6 +1757,7 @@ def meet_attended_count(user_id) -> int:
     return cnt
 
 
+@_read_cached()
 def perfect_month_attendance(user_id) -> bool:
     """지난달 또는 이번 달 정기모임을 전부 '참석'으로 투표했는지."""
     months = {logic.month_key()}
@@ -1628,6 +1814,7 @@ def create_poll(user: dict, title, options, multiple: bool = False, anonymous: b
     }
     res = get_db().polls.insert_one(doc)
     pid = str(res.inserted_id)
+    clear_read_cache()
     if share_chat:
         deadline = closes_at.strftime("%m/%d %H:%M") if closes_at else "마감 없음"
         send_message("번개모집톡", user,
@@ -1644,6 +1831,11 @@ def get_poll(poll_id):
 
 def list_polls(include_closed: bool = True, limit: int = 30) -> list:
     auto_close_polls()
+    return _list_polls_cached(include_closed, limit)
+
+
+@_read_cached()
+def _list_polls_cached(include_closed: bool, limit: int) -> list:
     q = {} if include_closed else {"closed": False}
     docs = list(get_db().polls.find(q).sort("created_at", DESCENDING).limit(limit))
     docs.sort(key=lambda d: (bool(d.get("closed")), -d["created_at"].timestamp()))
@@ -1689,6 +1881,7 @@ def vote_poll(poll_id, user: dict, choices):
             "user_id": user["id"], "nickname": user["nickname"],
             "choices": [options.index(p) for p in picks], "created_at": _now(),
         }}})
+    clear_read_cache()
     return True, "투표했어요! " + ("(익명)" if poll.get("anonymous") else "")
 
 
@@ -1711,7 +1904,7 @@ def poll_non_voters(poll: dict) -> list:
     """아직 투표하지 않은 회원 명단(익명 투표에서도 누가 안 했는지는 알 수 있다)."""
     voters = set(poll.get("voters") or [])
     out = []
-    for u in list_users():
+    for u in member_directory():
         if _poll_voter_hash(str(u["_id"])) not in voters:
             out.append({"nickname": u["nickname"], "department": u.get("department", "기타")})
     return out
@@ -1737,6 +1930,8 @@ def auto_close_polls() -> int:
         if res.modified_count:
             _announce_poll_closed(poll)
             closed += 1
+    if closed:
+        clear_read_cache()
     return closed
 
 
@@ -1752,6 +1947,7 @@ def close_poll(poll_id, user: dict):
                                     {"$set": {"closed": True, "closed_at": _now()}})
     if res.modified_count:
         _announce_poll_closed(poll)
+    clear_read_cache()
     return True, "투표를 마감했어요."
 
 
@@ -1762,6 +1958,7 @@ def delete_poll(poll_id, user: dict):
     if poll["created_by"] != user["id"] and not user.get("is_admin"):
         return False, "만든 사람 또는 관리자만 삭제할 수 있어요."
     get_db().polls.delete_one({"_id": poll["_id"]})
+    clear_read_cache()
     return True, "투표를 삭제했어요."
 
 
@@ -1824,6 +2021,7 @@ def create_marathon(user: dict, title, date_str, distances=None, deadline=None,
     }
     res = get_db().marathons.insert_one(doc)
     mid = str(res.inserted_id)
+    clear_read_cache()
     if share_chat:
         dist = ", ".join(doc["distances"]) if doc["distances"] else "종목 미정"
         send_message("번개모집톡", user,
@@ -1832,11 +2030,13 @@ def create_marathon(user: dict, title, date_str, distances=None, deadline=None,
     return True, "대회를 등록했어요. 상단 D-day 공지에 자동으로 떠요!", mid
 
 
+@_read_cached()
 def list_marathons(include_past: bool = True, limit: int = 100) -> list:
     q = {} if include_past else {"date": {"$gte": logic.today_kst()}}
     return list(get_db().marathons.find(q).sort("date", ASCENDING).limit(limit))
 
 
+@_read_cached()
 def upcoming_marathons(limit: int = 10) -> list:
     """오늘 이후(당일 포함) 대회를 가까운 순으로. 지난 대회는 자동 제외."""
     return list(get_db().marathons.find({"date": {"$gte": logic.today_kst()}})
@@ -1885,6 +2085,7 @@ def update_marathon(marathon_id, user: dict, title=None, date_str=None, distance
         return False, "바꿀 내용이 없어요."
     patch["updated_at"] = _now()
     get_db().marathons.update_one({"_id": m["_id"]}, {"$set": patch})
+    clear_read_cache()
     return True, "대회 정보를 수정했어요."
 
 
@@ -1895,6 +2096,7 @@ def delete_marathon(marathon_id, user: dict):
     if m.get("created_by") != user["id"] and not user.get("is_admin"):
         return False, "등록한 사람 또는 관리자만 삭제할 수 있어요."
     get_db().marathons.delete_one({"_id": m["_id"]})
+    clear_read_cache()
     return True, "대회를 삭제했어요."
 
 
@@ -1923,6 +2125,7 @@ def toggle_marathon_participant(marathon_id, user: dict):
         joined = True
         msg = "참가 예정으로 등록했어요! 함께 달려요 🏁"
     get_db().marathons.update_one({"_id": m["_id"]}, {"$set": {"participants": people}})
+    clear_read_cache()
     return True, msg, joined
 
 
@@ -1932,12 +2135,13 @@ def mark_help_seen(user_id):
     if not oid:
         return False
     get_db().users.update_one({"_id": oid}, {"$set": {"help_seen_at": _now()}})
+    clear_read_cache()
     return True
 
 
-def help_seen(user_id) -> bool:
-    user = get_user_by_id(user_id)
-    return bool(user and user.get("help_seen_at"))
+def help_seen(user_id, user: Optional[dict] = None) -> bool:
+    doc = user if isinstance(user, dict) and "_id" in user else get_user_by_id(user_id)
+    return bool(doc and doc.get("help_seen_at"))
 
 
 # ============================================================
@@ -1954,6 +2158,7 @@ def send_message(room, user: dict, text, kind="text", ref_id="", award=True):
         "ref_id": str(ref_id or ""), "created_at": _now(),
     }
     res = get_db().messages.insert_one(doc)
+    clear_read_cache()
     if award:
         _add_exp_capped(user["id"], 2, 1, kind="chat", dedupe=f"chat:{res.inserted_id}")
     return True, ""
@@ -1967,6 +2172,11 @@ def list_messages(room, limit: int = 80) -> list:
 
 def list_recent_messages(room: Optional[str] = None, limit: int = 60) -> list:
     """관리자용: 방을 지정하지 않으면 모든 톡방의 최근 메시지를 시간순으로 돌려준다."""
+    return _recent_messages_cached(room or "", limit)
+
+
+@_read_cached(ttl=10)
+def _recent_messages_cached(room: str, limit: int) -> list:
     query = {"room": room} if room and room in CHAT_ROOMS else {}
     docs = list(get_db().messages.find(query).sort("created_at", DESCENDING).limit(limit))
     docs.reverse()
@@ -1982,11 +2192,13 @@ def delete_message(msg_id, user: dict):
         return False, "내 메시지만 삭제할 수 있어요."
     get_db().messages.delete_one({"_id": oid})
     _revoke_exp(doc.get("user_id"), f"chat:{oid}")
+    clear_read_cache()
     if doc["user_id"] != user["id"]:
         return True, f'{doc.get("nickname", "회원")}님의 메시지를 삭제했어요. (관리자 권한)'
     return True, "메시지를 삭제했어요."
 
 
+@_read_cached()
 def chat_count(user_id) -> int:
     return get_db().messages.count_documents({"user_id": str(user_id)})
 
@@ -2010,11 +2222,13 @@ def add_bamboo(user: dict, text: str):
         "text": text[:1000], "likes": [], "comments": [], "created_at": _now(),
     }
     res = get_db().bamboo.insert_one(doc)
+    clear_read_cache()
     awarded, _lv = _add_exp_capped(user["id"], 10, 5, kind="bamboo", dedupe=f"bamboo:{res.inserted_id}")
     return True, ("대나무숲에 남겼어요. +10 EXP" if awarded
                   else "대나무숲에 남겼어요. (오늘 대나무숲 EXP 한도 도달)")
 
 
+@_read_cached()
 def list_bamboo(limit: int = 50) -> list:
     return list(get_db().bamboo.find().sort("created_at", DESCENDING).limit(limit))
 
@@ -2028,8 +2242,10 @@ def toggle_bamboo_like(bamboo_id, user_id):
     uid = str(user_id)
     if uid in likes:
         get_db().bamboo.update_one({"_id": oid}, {"$pull": {"likes": uid}})
+        clear_read_cache()
         return False, len(likes) - 1
     get_db().bamboo.update_one({"_id": oid}, {"$addToSet": {"likes": uid}})
+    clear_read_cache()
     return True, len(likes) + 1
 
 
@@ -2044,6 +2260,7 @@ def add_bamboo_comment(bamboo_id, user: dict, text: str, anonymous: bool = True)
     res = get_db().bamboo.update_one({"_id": oid}, {"$push": {"comments": comment}})
     if not res.modified_count:
         return False, "글을 찾을 수 없어요."
+    clear_read_cache()
     awarded, _lv = _add_exp_capped(user["id"], 5, 2, kind="comment",
                                    dedupe=f"bcomment:{comment['_id']}")
     return True, ("댓글을 남겼어요. +5 EXP" if awarded else "댓글을 남겼어요. (오늘 댓글 EXP 한도 도달)")
@@ -2060,6 +2277,7 @@ def delete_bamboo(bamboo_id, user: dict):
     _revoke_exp(doc.get("author_id"), f"bamboo:{oid}")
     for c in doc.get("comments") or []:
         _revoke_exp(c.get("user_id"), f"bcomment:{c.get('_id')}")
+    clear_read_cache()
     return True, "글을 삭제했어요."
 
 
@@ -2077,6 +2295,7 @@ def delete_bamboo_comment(bamboo_id, comment_id, user: dict):
         return False, "내 댓글 또는 관리자만 삭제할 수 있어요."
     get_db().bamboo.update_one({"_id": oid}, {"$pull": {"comments": {"_id": cid}}})
     _revoke_exp(comment.get("user_id"), f"bcomment:{cid}")
+    clear_read_cache()
     return True, "댓글을 삭제했어요."
 
 
@@ -2095,15 +2314,18 @@ def send_praise(from_user: dict, to_user_id, text: str):
         "created_at": _now(), "read_at": None,
     }
     res = get_db().praise.insert_one(doc)
+    clear_read_cache()
     add_exp(from_user["id"], 15, 10, kind="praise_send", dedupe=f"praise_send:{res.inserted_id}")
     add_exp(str(target["_id"]), 10, 5, kind="praise_recv", dedupe=f"praise_recv:{res.inserted_id}")
     return True, f"{target['nickname']}님에게 익명 칭찬을 보냈어요. +15 EXP"
 
 
+@_read_cached()
 def praise_inbox(user_id, limit: int = 30) -> list:
     return list(get_db().praise.find({"to_id": str(user_id)}).sort("created_at", DESCENDING).limit(limit))
 
 
+@_read_cached()
 def praise_unread_count(user_id) -> int:
     return get_db().praise.count_documents({"to_id": str(user_id), "read_at": None})
 
@@ -2111,8 +2333,10 @@ def praise_unread_count(user_id) -> int:
 def mark_praise_read(user_id):
     get_db().praise.update_many({"to_id": str(user_id), "read_at": None},
                                 {"$set": {"read_at": _now()}})
+    clear_read_cache()
 
 
+@_read_cached()
 def praise_sent_count(user_id) -> int:
     return get_db().praise.count_documents({"from_id": str(user_id)})
 
@@ -2126,15 +2350,18 @@ def add_report(reporter: dict, target_type: str, target_id: str, reason: str):
         "target_type": target_type, "target_id": str(target_id),
         "reason": (reason or "").strip()[:300], "status": "접수", "created_at": _now(),
     })
+    clear_read_cache()
     return True, "신고가 접수됐어요. 운영진이 확인할게요."
 
 
+@_read_cached(ttl=10)
 def list_reports(limit: int = 100) -> list:
     return list(get_db().reports.find().sort("created_at", DESCENDING).limit(limit))
 
 
 def resolve_report(report_id):
     get_db().reports.update_one({"_id": _oid(report_id)}, {"$set": {"status": "처리완료"}})
+    clear_read_cache()
 
 
 def add_notice(user: dict, title: str, body: str, pinned: bool = False):
@@ -2146,9 +2373,11 @@ def add_notice(user: dict, title: str, body: str, pinned: bool = False):
         "pinned": bool(pinned), "created_by": user["id"], "created_by_name": user["nickname"],
         "created_at": _now(),
     })
+    clear_read_cache()
     return True, "공지를 등록했어요."
 
 
+@_read_cached()
 def list_notices(limit: int = 20) -> list:
     docs = list(get_db().notices.find().sort("created_at", DESCENDING).limit(limit))
     docs.sort(key=lambda d: (not d.get("pinned"), -d["created_at"].timestamp()))
@@ -2157,6 +2386,7 @@ def list_notices(limit: int = 20) -> list:
 
 def delete_notice(notice_id):
     get_db().notices.delete_one({"_id": _oid(notice_id)})
+    clear_read_cache()
 
 
 # ============================================================
@@ -2186,6 +2416,7 @@ def pick_rival(challenger: dict, target_id, immediate: bool = False):
         "settled": False,
     }
     res = get_db().rivals.insert_one(doc)
+    clear_read_cache()
     send_message("전체톡", challenger,
                  f"⚔️ 라이벌 대결 신청! {target['nickname']}님, 이번 주({logic.week_label()}) 누적 거리로 붙어봐요!"
                  if not immediate else
@@ -2208,12 +2439,14 @@ def respond_rival(rival_id, user: dict, accept: bool):
         "status": "진행중" if accept else "거절",
         "accepted_at": _now() if accept else None,
     }})
+    clear_read_cache()
     if accept:
         send_message("전체톡", user, f"⚔️ 라이벌 매칭 성사! {doc['a_name']} vs {doc['b_name']} — 이번 주 누가 이길까요?",
                      kind="rival", ref_id=str(rival_id), award=False)
     return True, ("수락했어요! 이번 주 승부 시작." if accept else "신청을 거절했어요.")
 
 
+@_read_cached()
 def rival_week_stats(user_id, week: Optional[str] = None) -> dict:
     monday = logic.parse_date(week or logic.week_key())
     sunday = (monday + timedelta(days=6)).isoformat()
@@ -2226,6 +2459,7 @@ def rival_week_stats(user_id, week: Optional[str] = None) -> dict:
     return {"km": round(km, 1), "runs": len(runs), "best_pace": min(paces) if paces else None}
 
 
+@_read_cached()
 def my_rivals(user_id, week: Optional[str] = None) -> list:
     """내가 참여한 이번 주 라이벌(수락대기 포함), 상대 정보·주간 기록 포함."""
     week = week or logic.week_key()
@@ -2249,11 +2483,13 @@ def my_rivals(user_id, week: Optional[str] = None) -> list:
 def settle_past_rivals():
     """지난 주에 끝난 대결을 자동 정산해 전적(rival_history)에 남긴다."""
     current_week = logic.week_key()
+    changed = False
     # 지난 주에 수락되지 않은 신청은 만료
-    get_db().rivals.update_many(
+    expired = get_db().rivals.update_many(
         {"week": {"$lt": current_week}, "status": "수락대기"},
         {"$set": {"status": "만료"}},
     )
+    changed = changed or bool(expired.modified_count)
     docs = list(get_db().rivals.find({"settled": False, "week": {"$lt": current_week},
                                       "status": "진행중"}))
     for d in docs:
@@ -2270,6 +2506,7 @@ def settle_past_rivals():
         }
         get_db().rival_history.insert_one(history)
         get_db().rivals.update_one({"_id": d["_id"]}, {"$set": {"settled": True, "winner": winner}})
+        changed = True
         if winner == "a":
             add_exp(d["a_id"], 50, 20, kind="rival_win", dedupe=f"rival:{d['_id']}:win")
         elif winner == "b":
@@ -2277,8 +2514,26 @@ def settle_past_rivals():
         else:
             add_exp(d["a_id"], 20, 5, kind="rival_draw", dedupe=f"rival:{d['_id']}:draw")
             add_exp(d["b_id"], 20, 5, kind="rival_draw", dedupe=f"rival:{d['_id']}:draw")
+    if changed:
+        clear_read_cache()
 
 
+def force_rival_match(rival_id, user: dict):
+    """(챌린저가) 수락 대기 중인 신청을 즉시 매칭으로 바꾼다. 본인 신청만 바꿀 수 있다."""
+    oid = _oid(rival_id)
+    doc = get_db().rivals.find_one({"_id": oid}) if oid else None
+    if not doc:
+        return False, "대결 신청을 찾을 수 없어요."
+    if doc.get("a_id") != user["id"] and not user.get("is_admin"):
+        return False, "내가 신청한 대결만 즉시 매칭할 수 있어요."
+    if doc.get("status") != "수락대기":
+        return False, "이미 처리된 신청이에요."
+    get_db().rivals.update_one({"_id": oid}, {"$set": {"status": "진행중", "accepted_at": _now()}})
+    clear_read_cache()
+    return True, "즉시 매칭! 이번 주 승부가 시작됐어요."
+
+
+@_read_cached()
 def rival_history(user_id, limit: int = 30) -> list:
     docs = list(get_db().rival_history.find({"$or": [{"a_id": str(user_id)}, {"b_id": str(user_id)}]})
                 .sort("settled_at", DESCENDING).limit(limit))
@@ -2297,6 +2552,7 @@ def rival_history(user_id, limit: int = 30) -> list:
     return out
 
 
+@_read_cached()
 def rival_record(user_id) -> dict:
     docs = list(get_db().rival_history.find({"$or": [{"a_id": str(user_id)}, {"b_id": str(user_id)}]}))
     w = l = d = 0
@@ -2311,10 +2567,12 @@ def rival_record(user_id) -> dict:
     return {"win": w, "lose": l, "draw": d, "total": len(docs)}
 
 
+@_read_cached()
 def rival_wins(user_id) -> int:
     return rival_record(user_id)["win"]
 
 
+@_read_cached()
 def pending_rival_requests(user_id) -> list:
     return list(get_db().rivals.find({"b_id": str(user_id), "status": "수락대기"}))
 
@@ -2322,10 +2580,12 @@ def pending_rival_requests(user_id) -> list:
 # ============================================================
 # 뱃지 / 종합 통계
 # ============================================================
+@_read_cached()
 def owned_badge_ids(user_id) -> set:
     return {b["badge_id"] for b in get_db().badges.find({"user_id": str(user_id)}, {"badge_id": 1})}
 
 
+@_read_cached()
 def badge_list(user_id) -> list:
     """전체 뱃지 도감(획득 여부·획득일 포함)."""
     owned = {b["badge_id"]: b for b in get_db().badges.find({"user_id": str(user_id)})}
@@ -2338,21 +2598,31 @@ def badge_list(user_id) -> list:
 
 def evaluate_user_badges(user: dict) -> list:
     """통계를 계산해 새로 얻은 뱃지를 저장하고 목록을 돌려준다."""
+    uid = str(user.get("id") or user.get("_id"))
     stats = compute_user_stats(user)
-    owned = owned_badge_ids(user["id"])
+    owned = owned_badge_ids(uid)
     gained = logic.evaluate_badges(stats, owned)
     for badge in gained:
         try:
             get_db().badges.insert_one({
-                "user_id": user["id"], "badge_id": badge["id"], "earned_at": _now(),
+                "user_id": uid, "badge_id": badge["id"], "earned_at": _now(),
             })
         except DuplicateKeyError:
             pass
+    if gained:
+        clear_read_cache()
     return gained
 
 
 def compute_user_stats(user: dict) -> dict:
+    """종합 통계(랭킹·뱃지·성장 화면 공용). 무거운 집계라 (회원, EXP) 기준으로 캐싱한다."""
     uid = str(user.get("id") or user.get("_id"))
+    return _compute_user_stats_cached(uid, int(user.get("exp", 0) or 0),
+                                      int(user.get("join_order", 999) or 999))
+
+
+@_read_cached()
+def _compute_user_stats_cached(uid: str, exp: int, join_order: int) -> dict:
     db = get_db()
     runs = list(db.runs.find({"user_id": uid}))
     total_km = sum(logic.to_float(r.get("distance_km"), 0) or 0 for r in runs)
@@ -2383,7 +2653,7 @@ def compute_user_stats(user: dict) -> dict:
     praise_received = db.praise.count_documents({"to_id": uid})
     chat_count_ = db.messages.count_documents({"user_id": uid})
     vote_count = db.votes.count_documents({"user_id": uid})
-    level = logic.level_info(user.get("exp", 0))["level"]
+    level = logic.level_info(exp)["level"]
     return {
         "total_km": round(total_km, 1),
         "run_count": len(runs),
@@ -2407,11 +2677,12 @@ def compute_user_stats(user: dict) -> dict:
         "meet_attended": meet_attended_count(uid),
         "perfect_month": 1 if perfect_month_attendance(uid) else 0,
         "level": level,
-        "join_order": user.get("join_order", 999),
+        "join_order": join_order,
         "allrounder": 1 if (photo_count and chat_count_ and praise_sent and vote_count) else 0,
     }
 
 
+@_read_cached()
 def growth_series(user_id, days: int = 30) -> list:
     """최근 N일 일별 EXP 획득량 (성장 그래프용)."""
     start = (logic.now_kst().date() - timedelta(days=days - 1))
@@ -2427,6 +2698,7 @@ def growth_series(user_id, days: int = 30) -> list:
 # ============================================================
 # 홈 요약
 # ============================================================
+@_read_cached()
 def club_summary() -> dict:
     db = get_db()
     month = logic.month_key()
@@ -2447,6 +2719,7 @@ def club_summary() -> dict:
     }
 
 
+@_read_cached()
 def recent_activity(limit: int = 8) -> list:
     """홈 피드: 최근 러닝 + 일정 + 칭찬을 시간순으로."""
     items = []

@@ -86,7 +86,7 @@ def _praise(user: dict):
     ui.md(ui.section("💌 비밀 칭찬 쪽지", "화면에는 보낸 사람이 표시되지 않아요",
                            right=f'<span class="sj-chip coral">받은 쪽지 {unread}</span>'))
 
-    members = [u for u in db.list_users() if str(u["_id"]) != user["id"]]
+    members = [u for u in db.member_directory() if str(u["_id"]) != user["id"]]
     if members:
         labels = {f'{u["nickname"]} · {u.get("department","")}': str(u["_id"]) for u in members}
         with st.form("praise_form", clear_on_submit=True):
