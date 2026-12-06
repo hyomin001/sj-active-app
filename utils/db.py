@@ -64,10 +64,12 @@ _TEST_DB = None
 # ============================================================
 # 화면을 넘기거나 버튼을 누를 때마다 Streamlit이 스크립트를 처음부터 다시 실행하기 때문에,
 # 같은 읽기 전용 조회(회원 목록·랭킹·기록 집계 등)를 한 번의 클릭에 20~30번씩 MongoDB Atlas로
-# 다시 보내 네트워크 왕복이 쌓였다. 아래 캐시로 짧은 TTL 동안 결과를 재사용하고,
+# 다시 보내 네트워크 왕복이 쌓였다. 아래 캐시로 TTL 동안 결과를 재사용하고,
 # 쓰기(write)가 일어나면 clear_read_cache()로 즉시 비워 방금 바꾼 값이 바로 보이게 한다.
-READ_CACHE_TTL = 20        # 초. 다른 회원의 새 기록이 화면에 뜨기까지의 최대 지연
-SETTING_CACHE_TTL = 60     # 초. 챌린지 목표·기능 ON/OFF 처럼 거의 바뀌지 않는 설정
+# 정합성은 TTL이 아니라 '쓰기 시 무효화'가 책임진다 — TTL은 앱 밖에서 DB가 바뀌었을 때의 최대 지연일 뿐이다.
+READ_CACHE_TTL = 300       # 초(5분). 목록·랭킹·집계처럼 무거운 조회
+SETTING_CACHE_TTL = 120    # 초. 챌린지 목표·기능 ON/OFF 처럼 거의 안 바뀌는 설정
+DAY_CACHE_TTL = 30         # 초. 함수 안에서 '오늘'을 계산하는 조회(자정이 지나면 곧 새 날짜로)
 _CACHE_FORCE = False       # 테스트에서 캐시 경로 자체(적중·무효화)를 검증할 때만 True
 _READ_CACHES: list = []    # clear_read_cache()가 비울 st.cache_data 래퍼 목록
 
@@ -819,7 +821,7 @@ def check_in(user_id) -> tuple[bool, str, int]:
     return True, f"출석 체크 완료! +15 EXP (연속 {streak}일)", streak
 
 
-@_read_cached()
+@_read_cached(DAY_CACHE_TTL)
 def has_checked_in(user_id, date: Optional[str] = None) -> bool:
     return get_db().attendance.find_one(
         {"user_id": str(user_id), "date": date or logic.today_kst()}
@@ -1247,7 +1249,7 @@ def heatmap_days(user_id, weeks: int = 14) -> dict:
 # ============================================================
 # 오늘의 미션 가챠
 # ============================================================
-@_read_cached()
+@_read_cached(DAY_CACHE_TTL)
 def get_daily_mission(user_id, date: Optional[str] = None):
     return get_db().missions.find_one({"user_id": str(user_id), "date": date or logic.today_kst()})
 
@@ -1271,7 +1273,7 @@ def draw_mission(user_id):
     return True, f"오늘의 미션: {mission['emoji']} {mission['title']}", get_daily_mission(user_id, today)
 
 
-@_read_cached()
+@_read_cached(DAY_CACHE_TTL)
 def _today_runs(user_id):
     return list(get_db().runs.find({"user_id": str(user_id), "date": logic.today_kst()}))
 
@@ -2175,7 +2177,7 @@ def list_recent_messages(room: Optional[str] = None, limit: int = 60) -> list:
     return _recent_messages_cached(room or "", limit)
 
 
-@_read_cached(ttl=10)
+@_read_cached(ttl=30)
 def _recent_messages_cached(room: str, limit: int) -> list:
     query = {"room": room} if room and room in CHAT_ROOMS else {}
     docs = list(get_db().messages.find(query).sort("created_at", DESCENDING).limit(limit))
@@ -2198,7 +2200,7 @@ def delete_message(msg_id, user: dict):
     return True, "메시지를 삭제했어요."
 
 
-@_read_cached()
+@_read_cached(DAY_CACHE_TTL)
 def chat_count(user_id) -> int:
     return get_db().messages.count_documents({"user_id": str(user_id)})
 
@@ -2354,7 +2356,7 @@ def add_report(reporter: dict, target_type: str, target_id: str, reason: str):
     return True, "신고가 접수됐어요. 운영진이 확인할게요."
 
 
-@_read_cached(ttl=10)
+@_read_cached(ttl=30)
 def list_reports(limit: int = 100) -> list:
     return list(get_db().reports.find().sort("created_at", DESCENDING).limit(limit))
 
