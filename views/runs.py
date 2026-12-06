@@ -202,7 +202,7 @@ def render(user: dict):
 
     with tab_mine:
         ui.md(ui.section("나의 러닝 카드", "1080×1920 PNG · 페이스별 5가지 테마"))
-        runs = db.my_runs(uid, limit=60)
+        runs = db.my_runs(uid, limit=300)[:60]
         _card_maker(user, runs[:40])
         st.write("")
         if not runs:

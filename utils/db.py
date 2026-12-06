@@ -67,9 +67,9 @@ _TEST_DB = None
 # 다시 보내 네트워크 왕복이 쌓였다. 아래 캐시로 TTL 동안 결과를 재사용하고,
 # 쓰기(write)가 일어나면 clear_read_cache()로 즉시 비워 방금 바꾼 값이 바로 보이게 한다.
 # 정합성은 TTL이 아니라 '쓰기 시 무효화'가 책임진다 — TTL은 앱 밖에서 DB가 바뀌었을 때의 최대 지연일 뿐이다.
-READ_CACHE_TTL = 300       # 초(5분). 목록·랭킹·집계처럼 무거운 조회
-SETTING_CACHE_TTL = 120    # 초. 챌린지 목표·기능 ON/OFF 처럼 거의 안 바뀌는 설정
-DAY_CACHE_TTL = 30         # 초. 함수 안에서 '오늘'을 계산하는 조회(자정이 지나면 곧 새 날짜로)
+READ_CACHE_TTL = 600       # 초(10분). 목록·랭킹·집계처럼 무거운 조회
+SETTING_CACHE_TTL = 300    # 초. 챌린지 목표·기능 ON/OFF 처럼 거의 안 바뀌는 설정
+DAY_CACHE_TTL = 60         # 초. 함수 안에서 '오늘'을 계산하는 조회(자정이 지나면 곧 새 날짜로)
 _CACHE_FORCE = False       # 테스트에서 캐시 경로 자체(적중·무효화)를 검증할 때만 True
 _READ_CACHES: list = []    # clear_read_cache()가 비울 st.cache_data 래퍼 목록
 
@@ -1044,8 +1044,19 @@ def run_dates(user_id) -> list:
 
 
 @_read_cached()
+def runs_snapshot() -> list:
+    """랭킹·집계용 러닝 기록 요약(전체, 필요한 컬럼만).
+
+    랭킹 6종이 같은 전체 기록을 각자 다시 스캔해 한 화면에 왕복이 10번 넘게 쌓이던 것을,
+    스냅샷 1번 + 메모리 집계로 바꾼다. 쓰기가 있으면 보고 있는 값이 바로 갱신된다.
+    """
+    return list(get_db().runs.find(
+        {}, {"user_id": 1, "date": 1, "distance_km": 1, "pace_sec": 1, "run_time": 1}))
+
+
+@_read_cached()
 def user_totals(user_id) -> dict:
-    runs = list(get_db().runs.find({"user_id": str(user_id)}))
+    runs = [r for r in runs_snapshot() if r.get("user_id") == str(user_id)]
     total = sum(logic.to_float(r.get("distance_km"), 0) or 0 for r in runs)
     longest = max([logic.to_float(r.get("distance_km"), 0) or 0 for r in runs] + [0])
     paces = [logic.to_float(r.get("pace_sec")) for r in runs
@@ -1061,8 +1072,9 @@ def month_km_by_user(month: Optional[str] = None) -> dict:
     """{user_id: 이번 달 누적 km}"""
     key = month or logic.month_key()
     out = {}
-    for r in get_db().runs.find({"date": {"$regex": f"^{re.escape(key)}"}}):
-        out[r["user_id"]] = out.get(r["user_id"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
+    for r in runs_snapshot():
+        if str(r.get("date", "")).startswith(key):
+            out[r["user_id"]] = out.get(r["user_id"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
     return out
 
 
@@ -1072,8 +1084,9 @@ def week_km_by_user(week_start: Optional[str] = None) -> dict:
     monday = logic.parse_date(start)
     sunday = (monday + timedelta(days=6)).isoformat()
     out = {}
-    for r in get_db().runs.find({"date": {"$gte": monday.isoformat(), "$lte": sunday}}):
-        out[r["user_id"]] = out.get(r["user_id"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
+    for r in runs_snapshot():
+        if monday.isoformat() <= str(r.get("date", "")) <= sunday:
+            out[r["user_id"]] = out.get(r["user_id"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
     return out
 
 
@@ -1082,12 +1095,10 @@ def week_best_pace(user_id, week_start: Optional[str] = None):
     monday = logic.parse_date(week_start or logic.week_key())
     sunday = (monday + timedelta(days=6)).isoformat()
     paces = [
-        r["pace_sec"] for r in get_db().runs.find({
-            "user_id": str(user_id),
-            "date": {"$gte": monday.isoformat(), "$lte": sunday},
-            "pace_sec": {"$ne": None},
-        })
-        if (logic.to_float(r.get("distance_km"), 0) or 0) >= 1
+        r["pace_sec"] for r in runs_snapshot()
+        if r.get("user_id") == str(user_id) and r.get("pace_sec")
+        and monday.isoformat() <= str(r.get("date", "")) <= sunday
+        and (logic.to_float(r.get("distance_km"), 0) or 0) >= 1
     ]
     return min(paces) if paces else None
 
@@ -1109,8 +1120,9 @@ def ranking_month_count(month: Optional[str] = None, limit: int = 100) -> list:
     """이번 달 러닝 기록 횟수 랭킹."""
     key = month or logic.month_key()
     counts = {}
-    for r in get_db().runs.find({"date": {"$regex": f"^{re.escape(key)}"}}, {"user_id": 1}):
-        counts[r["user_id"]] = counts.get(r["user_id"], 0) + 1
+    for r in runs_snapshot():
+        if str(r.get("date", "")).startswith(key):
+            counts[r["user_id"]] = counts.get(r["user_id"], 0) + 1
     users = users_map(counts.keys())
     rows = [
         {"user_id": uid, "nickname": users.get(uid, {}).get("nickname", "알수없음"),
@@ -1124,7 +1136,7 @@ def ranking_month_count(month: Optional[str] = None, limit: int = 100) -> list:
 def ranking_total_count(limit: int = 100) -> list:
     """전체 기간 러닝 기록 횟수 랭킹."""
     counts = {}
-    for r in get_db().runs.find({}, {"user_id": 1}):
+    for r in runs_snapshot():
         counts[r["user_id"]] = counts.get(r["user_id"], 0) + 1
     users = users_map(counts.keys())
     rows = [
@@ -1138,7 +1150,7 @@ def ranking_total_count(limit: int = 100) -> list:
 @_read_cached()
 def ranking_total_distance(limit: int = 100) -> list:
     totals = {}
-    for r in get_db().runs.find({}, {"user_id": 1, "distance_km": 1}):
+    for r in runs_snapshot():
         totals[r["user_id"]] = totals.get(r["user_id"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
     users = users_map(totals.keys())
     rows = [
@@ -1152,7 +1164,9 @@ def ranking_total_distance(limit: int = 100) -> list:
 @_read_cached()
 def ranking_best_pace(min_km: float = 3.0, limit: int = 100) -> list:
     best = {}
-    for r in get_db().runs.find({"pace_sec": {"$gt": 0}}):
+    for r in runs_snapshot():
+        if not (logic.to_float(r.get("pace_sec")) or 0) > 0:
+            continue
         if (logic.to_float(r.get("distance_km"), 0) or 0) < min_km:
             continue
         uid = r["user_id"]
@@ -1241,8 +1255,9 @@ def heatmap_days(user_id, weeks: int = 14) -> dict:
     monday, _ = logic.week_bounds(today)
     start = monday - timedelta(weeks=weeks - 1)
     out = {}
-    for r in get_db().runs.find({"user_id": str(user_id), "date": {"$gte": start.isoformat()}}):
-        out[r["date"]] = out.get(r["date"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
+    for r in runs_snapshot():
+        if r.get("user_id") == str(user_id) and str(r.get("date", "")) >= start.isoformat():
+            out[r["date"]] = out.get(r["date"], 0.0) + (logic.to_float(r.get("distance_km"), 0) or 0)
     return out
 
 
@@ -2626,7 +2641,7 @@ def compute_user_stats(user: dict) -> dict:
 @_read_cached()
 def _compute_user_stats_cached(uid: str, exp: int, join_order: int) -> dict:
     db = get_db()
-    runs = list(db.runs.find({"user_id": uid}))
+    runs = [r for r in runs_snapshot() if r.get("user_id") == uid]
     total_km = sum(logic.to_float(r.get("distance_km"), 0) or 0 for r in runs)
     longest = max([logic.to_float(r.get("distance_km"), 0) or 0 for r in runs] + [0])
     paces = [r["pace_sec"] for r in runs if r.get("pace_sec") and (logic.to_float(r.get("distance_km")) or 0) >= 1]
@@ -2642,17 +2657,22 @@ def _compute_user_stats_cached(uid: str, exp: int, join_order: int) -> dict:
                 weekend += 1
         except Exception:
             pass
-    dates = set(r["date"] for r in runs)
-    dates |= set(a["date"] for a in db.attendance.find({"user_id": uid}))
-    attendance_count_ = db.attendance.count_documents({"user_id": uid})
+    attendance_dates = [a["date"] for a in db.attendance.find({"user_id": uid}, {"date": 1})]
+    dates = set(r["date"] for r in runs) | set(attendance_dates)
+    attendance_count_ = len(attendance_dates)
     comment_count = 0
     for p in db.photos.find({"comments.user_id": uid}, {"comments": 1}):
         comment_count += sum(1 for c in p.get("comments", []) if c.get("user_id") == uid)
     for b in db.bamboo.find({"comments.user_id": uid}, {"comments": 1}):
         comment_count += sum(1 for c in b.get("comments", []) if c.get("user_id") == uid)
     photo_count = db.photos.count_documents({"user_id": uid})
-    praise_sent = db.praise.count_documents({"from_id": uid})
-    praise_received = db.praise.count_documents({"to_id": uid})
+    # 보낸/받은 칭찬은 한 번의 조회로 함께 센다
+    praise_sent = praise_received = 0
+    for p in db.praise.find({"$or": [{"from_id": uid}, {"to_id": uid}]}, {"from_id": 1, "to_id": 1}):
+        if p.get("from_id") == uid:
+            praise_sent += 1
+        if p.get("to_id") == uid:
+            praise_received += 1
     chat_count_ = db.messages.count_documents({"user_id": uid})
     vote_count = db.votes.count_documents({"user_id": uid})
     level = logic.level_info(exp)["level"]
