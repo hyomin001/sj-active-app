@@ -3,7 +3,7 @@
 import streamlit as st
 
 from utils import card, db, logic, session, ui
-from utils.constants import BADGES, DEPARTMENTS, EXP_RULES, SECURITY_QUESTIONS
+from utils.constants import BADGES, DEPARTMENTS, EXP_RULES, LEGACY_DEPT_RENAMES, SECURITY_QUESTIONS
 from utils.flash import flash
 
 
@@ -12,6 +12,10 @@ def _settings(user: dict):
     with st.expander("✏️ 닉네임 · 소속 변경"):
         with st.form("profile_form"):
             nick = st.text_input("닉네임", value=user["nickname"], max_chars=16)
+            # 조직도 개편 전 이름으로 저장된 회원이면 지금 팀 이름을 알려 준다(강제 변경은 안 함).
+            if user["department"] in LEGACY_DEPT_RENAMES:
+                st.caption(f"ℹ️ 조직도가 개편돼 '{user['department']}'은(는) "
+                           f"'{LEGACY_DEPT_RENAMES[user['department']]}'으로 바뀌었어요. 아래에서 새 소속을 골라 주세요.")
             known = user["department"] in DEPARTMENTS
             dept_options = DEPARTMENTS + ["직접 입력"]
             dept = st.selectbox("소속팀", dept_options,

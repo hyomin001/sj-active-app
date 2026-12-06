@@ -27,11 +27,11 @@ from pymongo.errors import DuplicateKeyError
 from utils import logic
 from utils.auth import hash_password, verify_password
 from utils.constants import (
+    ALL_DEPARTMENTS,
     BADGE_BY_ID,
     CHAT_ROOMS,
     DEFAULT_CHALLENGE_TARGET_KM,
     DEFAULT_INVITE_CODE,
-    DEPARTMENTS,
     MISSION_BY_ID,
     MISSIONS,
     SECURITY_QUESTIONS,
@@ -559,7 +559,8 @@ def change_nickname(user_id, new_nickname):
 
 
 def change_department(user_id, department):
-    if department not in DEPARTMENTS:
+    # 조직도 개편 전 이름(SW팀·HW팀·기구팀)으로 저장된 기존 회원도 그대로 저장할 수 있게 둔다.
+    if department not in ALL_DEPARTMENTS:
         return False, "올바른 부서를 선택해주세요."
     get_db().users.update_one({"_id": ObjectId(str(user_id))}, {"$set": {"department": department}})
     clear_read_cache()
