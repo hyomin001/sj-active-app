@@ -117,7 +117,8 @@ def seeded_user():
     return db.get_user_row(db.get_db().users.find_one({"username": "navadmin"}))
 
 
-def test_nav_renders_all_eight_tabs_in_one_row(seeded_user):
+def test_nav_renders_all_nine_tabs_in_one_row(seeded_user):
+    """v2.7.0에서 🏆 명예의 전당 탭이 늘어 9개가 됐다(모바일은 가로 스크롤로 모두 접근)."""
     from streamlit.testing.v1 import AppTest
 
     at = AppTest.from_file(str(__file__).replace("tests/test_mobile_nav.py", "app.py"),
@@ -127,5 +128,5 @@ def test_nav_renders_all_eight_tabs_in_one_row(seeded_user):
     at.run()
     assert not at.exception
     keys = {b.key for b in at.button if (b.key or "").startswith("nav_")}
-    assert keys == {"nav_home", "nav_runs", "nav_events", "nav_chat",
+    assert keys == {"nav_home", "nav_runs", "nav_events", "nav_hall", "nav_chat",
                     "nav_gallery", "nav_plaza", "nav_club", "nav_my"}

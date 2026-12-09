@@ -242,6 +242,32 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
 .sj-li .m{ font-size:11px; color:var(--muted); margin-top:1px; }
 .sj-rank{ font-weight:900; font-size:14px; width:30px; text-align:center; color:var(--muted); }
 .sj-rank.g1{ color:#FFD447; } .sj-rank.g2{ color:#D7E0E6; } .sj-rank.g3{ color:#E0A06A; }
+/* ---------- 명예의 전당 ---------- */
+.sj-hof-row{ display:flex; align-items:center; gap:10px; padding:10px 12px; border-radius:15px;
+  background:#141C20; border:1px solid var(--line); }
+.sj-hof-row + .sj-hof-row{ margin-top:7px; }
+.sj-hof-row.r1{ background:linear-gradient(135deg, rgba(255,201,58,.16), rgba(20,28,32,.96));
+  border-color:rgba(255,201,58,.45); box-shadow:0 6px 18px rgba(255,201,58,.08); }
+.sj-hof-row.r2{ border-color:rgba(215,224,230,.34); }
+.sj-hof-row.r3{ border-color:rgba(224,160,106,.38); }
+.sj-hof-medal{ width:26px; text-align:center; font-size:18px; flex:0 0 auto; }
+.sj-hof-row .t{ font-weight:900; font-size:14px; display:flex; align-items:center; gap:5px; flex-wrap:wrap; }
+.sj-hof-row .m{ font-size:11px; color:var(--muted); margin-top:1px; }
+.sj-hof-row .r{ font-size:11px; color:#9FB0A5; margin-top:2px; overflow:hidden;
+  text-overflow:ellipsis; white-space:nowrap; }
+.sj-hof-time{ text-align:right; font-weight:900; font-size:18px; letter-spacing:-.5px;
+  white-space:nowrap; font-variant-numeric:tabular-nums; flex:0 0 auto; }
+.sj-hof-row.r1 .sj-hof-time{ color:var(--gold); }
+.sj-hof-time small{ display:block; font-size:9.5px; font-weight:700; color:var(--muted);
+  letter-spacing:0; margin-top:1px; }
+.sj-hof-empty{ font-size:12px; color:var(--muted); padding:14px 12px; text-align:center;
+  border:1px dashed rgba(255,255,255,.12); border-radius:14px; }
+@media (max-width: 768px){
+  .sj-hof-row{ padding:9px 10px; gap:8px; }
+  .sj-hof-medal{ width:22px; font-size:16px; }
+  .sj-hof-row .t{ font-size:13px; }
+  .sj-hof-time{ font-size:16px; }
+}
 .sj-me{ width:64px; height:64px; border-radius:50%; background:linear-gradient(135deg,#C8FF55,#4E9400);
   color:#0B1206; display:flex; align-items:center; justify-content:center; font-weight:900; font-size:24px; }
 
@@ -724,6 +750,35 @@ def leader_row(rank: int, nickname: str, dept: str, value: str, sub: str = "", i
   <div style="font-weight:900;font-size:15px;white-space:nowrap">{value}</div>
 </div>
 """
+
+
+def hof_row(rank: int, nickname: str, dept: str, time_label: str, race_name: str = "",
+            race_date: str = "", pace_sec=None, is_me: bool = False) -> str:
+    """명예의 전당 1·2·3위 한 줄: 메달 · 이름/부서 · 대회명/날짜 · 공식 기록(시:분:초)."""
+    medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(rank, str(rank))
+    cls = f" r{rank}" if rank in (1, 2, 3) else ""
+    me = ' <span class="sj-chip volt">나</span>' if is_me else ""
+    when = ""
+    if race_date:
+        try:
+            when = logic.parse_date(race_date).strftime("%m/%d")
+        except Exception:
+            when = str(race_date)[:10]
+    race = esc(race_name or "")
+    if when:
+        race = f"{race} · {when}" if race else when
+    pace = f"<small>{logic.fmt_pace(pace_sec)}/km</small>" if pace_sec else ""
+    return (
+        f'<div class="sj-hof-row{cls}">'
+        f'<div class="sj-hof-medal">{medal}</div>'
+        f'<div style="flex:1;min-width:0">'
+        f'<div class="t">{esc(nickname)}{me}</div>'
+        f'<div class="m">{esc(dept)}</div>'
+        f'<div class="r">🏁 {race}</div>'
+        f'</div>'
+        f'<div class="sj-hof-time">{esc(time_label)}{pace}</div>'
+        f'</div>'
+    )
 
 
 def chat_bubble(msg: dict, is_me: bool, level_label: str = "") -> str:

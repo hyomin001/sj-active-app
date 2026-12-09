@@ -14,6 +14,13 @@ from typing import Iterable, Optional
 from utils.constants import (
     MAX_LEVEL,
     BADGE_BY_ID,
+    HOF_EVENT_BY_KEY,
+    HOF_EVENT_KEYS,
+    HOF_EVENTS,
+    HOF_KM,
+    HOF_LABELS,
+    HOF_MAX_SEC,
+    HOF_MIN_PACE_SEC,
     exp_to_next,
     grade_for_level,
 )
@@ -172,6 +179,161 @@ def parse_mmss(text: str) -> Optional[int]:
     if m < 0 or s < 0 or s >= 60:
         return None
     return m * 60 + s
+
+
+# ================= 명예의 전당 (공식 대회 기록) =================
+def hof_event_key(value) -> Optional[str]:
+    """'10km' · '10K' · '하프' · 'Half' · '42.195km' 같은 입력을 5k/10k/half/full 키로 맞춘다.
+
+    대소문자·공백은 무시하고, 별칭에 없으면 숫자(거리 km)로 한 번 더 찾는다.
+    맞는 종목이 없으면 None.
+    """
+    text = str(value or "").strip().lower().replace(" ", "")
+    if not text:
+        return None
+    if text in HOF_EVENT_BY_KEY:
+        return text
+    for ev in HOF_EVENTS:
+        if text in ev["aliases"]:
+            return ev["key"]
+    try:
+        km = float(text.replace("km", "").replace("킬로", "").replace("k", ""))
+    except (TypeError, ValueError):
+        return None
+    for key, ref in HOF_KM.items():
+        if abs(km - ref) <= max(0.3, ref * 0.02):
+            return key
+    return None
+
+
+def hof_event_from_km(distance_km) -> Optional[str]:
+    """러닝 기록의 거리로 종목을 추정한다(기존 데이터 매핑용).
+
+    시계·앱 측정 오차를 감안해 5km ±0.4 · 10km ±0.6 · 하프/풀 ±1.0km까지 인정하고
+    그 밖의 애매한 거리는 None을 돌려준다.
+    """
+    km = to_float(distance_km)
+    if not km or km <= 0:
+        return None
+    slack = {"5k": 0.4, "10k": 0.6, "half": 1.0, "full": 1.0}
+    for key in HOF_EVENT_KEYS:
+        if abs(km - HOF_KM[key]) <= slack.get(key, 0.3):
+            return key
+    return None
+
+
+def parse_record_time(text) -> Optional[int]:
+    """공식 기록 문자열을 총 초로. '00:45:12' · '1:45:12'(시:분:초), '45:12'(분:초).
+
+    분·초가 60 이상이거나 형식이 다르면 None.
+    """
+    raw = str(text or "").strip().replace(" ", "")
+    if not raw or ":" not in raw:
+        return None
+    parts = raw.split(":")
+    if len(parts) not in (2, 3):
+        return None
+    try:
+        nums = [int(p) for p in parts]
+    except ValueError:
+        return None
+    if any(n < 0 for n in nums):
+        return None
+    if nums[-1] >= 60 or (len(nums) == 3 and nums[1] >= 60):
+        return None
+    if len(nums) == 2:
+        return nums[0] * 60 + nums[1]
+    return nums[0] * 3600 + nums[1] * 60 + nums[2]
+
+
+def fmt_record_time(seconds) -> str:
+    """명예의 전당 표기: 2712 -> '00:45:12', 11742 -> '03:15:42' (항상 시:분:초)."""
+    sec = max(0, int(to_float(seconds, 0) or 0))
+    h, rem = divmod(sec, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h:02d}:{m:02d}:{s:02d}"
+
+
+def record_time_problem(event_key, seconds) -> Optional[str]:
+    """공식 기록으로 받아들이기 어려운 시간이면 안내문을, 정상이면 None을 돌려준다."""
+    key = hof_event_key(event_key)
+    if not key:
+        return "종목을 선택해주세요."
+    sec = int(to_float(seconds, 0) or 0)
+    if sec <= 0:
+        return "공식 기록(시·분·초)을 입력해주세요."
+    label = HOF_LABELS[key]
+    km = HOF_KM[key]
+    if km and sec / km < HOF_MIN_PACE_SEC:
+        return (f"{label} 기록으로는 너무 빨라요(2분 30초/km 미만). "
+                "시·분·초를 다시 확인해주세요.")
+    limit = HOF_MAX_SEC.get(key)
+    if limit and sec > limit:
+        return f"{label} 기록으로는 너무 긴 시간이에요. 시·분·초를 다시 확인해주세요."
+    return None
+
+
+def hof_board(records, top: int = 3) -> dict:
+    """공식 기록 목록을 종목별 1·2·3위로 정리한다.
+
+    - status가 approved(또는 없는 예전 데이터)인 기록만 센다 → 연습·자유 러닝은 애초에 들어오지 않는다.
+    - 한 사람이 같은 종목에 여러 기록을 올렸으면 가장 좋은 기록 하나만 쓴다(포디움에 같은 이름이 겹치지 않게).
+    - 정렬: 기록이 짧은 순 → 같은 기록이면 대회 날짜가 이른 순 → 이름 순.
+    반환: {"5k": [{rank, user_id, nickname, department, event, time_sec, time_label, pace_sec,
+                   race_name, race_date}, ...], "10k": [...], "half": [...], "full": [...]}
+    """
+    best: dict = {}
+    for rec in records or []:
+        if (rec.get("status") or "approved") != "approved":
+            continue
+        key = hof_event_key(rec.get("event"))
+        if not key:
+            continue
+        sec = int(to_float(rec.get("time_sec"), 0) or 0)
+        if sec <= 0:
+            continue
+        uid = str(rec.get("user_id") or rec.get("nickname") or "")
+        if not uid:
+            continue
+        race_date = str(rec.get("race_date") or "9999-12-31")[:10]
+        order = (sec, race_date)
+        cur = best.get((key, uid))
+        if cur is None or order < cur[0]:
+            best[(key, uid)] = (order, rec)
+
+    board: dict = {key: [] for key in HOF_EVENT_KEYS}
+    for (key, _uid), (_order, rec) in best.items():
+        sec = int(to_float(rec.get("time_sec"), 0) or 0)
+        board[key].append({
+            "user_id": str(rec.get("user_id") or ""),
+            "nickname": str(rec.get("nickname") or "회원"),
+            "department": str(rec.get("department") or ""),
+            "event": key,
+            "time_sec": sec,
+            "time_label": fmt_record_time(sec),
+            "pace_sec": calc_pace(sec, HOF_KM[key]),
+            "race_name": str(rec.get("race_name") or ""),
+            "race_date": str(rec.get("race_date") or "")[:10],
+        })
+    for key, rows in board.items():
+        rows.sort(key=lambda r: (r["time_sec"], r["race_date"] or "9999-12-31", r["nickname"]))
+        for idx, row in enumerate(rows, start=1):
+            row["rank"] = idx
+        board[key] = rows[:max(0, int(top))] if top else rows
+    return board
+
+
+def hof_participant_count(records) -> dict:
+    """종목별 공식 기록 보유 인원(전당 카드의 '공식 N명' 표시용)."""
+    seen: dict = {key: set() for key in HOF_EVENT_KEYS}
+    for rec in records or []:
+        if (rec.get("status") or "approved") != "approved":
+            continue
+        key = hof_event_key(rec.get("event"))
+        if not key:
+            continue
+        seen[key].add(str(rec.get("user_id") or rec.get("nickname") or ""))
+    return {key: len(uids) for key, uids in seen.items()}
 
 
 def calc_pace(duration_sec, distance_km) -> Optional[int]:

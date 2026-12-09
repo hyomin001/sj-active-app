@@ -32,6 +32,8 @@ from utils.constants import (
     CHAT_ROOMS,
     DEFAULT_CHALLENGE_TARGET_KM,
     DEFAULT_INVITE_CODE,
+    HOF_KM,
+    HOF_LABELS,
     MISSION_BY_ID,
     MISSIONS,
     SECURITY_QUESTIONS,
@@ -55,6 +57,7 @@ COMMON_PASSWORDS = {
     "dragon", "football", "baseball", "sunshine", "princess", "kakao", "naver",
 }
 FEATURE_KEYS = {"ranking": "랭킹", "rival": "라이벌", "race": "이번 달 개인 레이스"}
+MAX_RACE_NAME = 80            # 명예의 전당 — 공식 대회명 최대 길이
 
 _TEST_DB = None
 
@@ -217,6 +220,10 @@ def init_indexes():
     # 대회(마라톤) 일정 — 상단 D-day 공지는 날짜 오름차순으로 읽는다
     db.marathons.create_index([("date", ASCENDING)])
     db.marathons.create_index([("created_at", DESCENDING)])
+    # 명예의 전당 — 공식 대회 기록(종목·기록·대회일로 조회, 한 사람·한 대회 중복 방지)
+    db.race_records.create_index([("event", ASCENDING), ("time_sec", ASCENDING)])
+    db.race_records.create_index([("user_id", ASCENDING), ("race_date", DESCENDING)])
+    db.race_records.create_index([("status", ASCENDING), ("created_at", DESCENDING)])
 
 
 # ============================================================
@@ -2145,6 +2152,300 @@ def toggle_marathon_participant(marathon_id, user: dict):
     get_db().marathons.update_one({"_id": m["_id"]}, {"$set": {"participants": people}})
     clear_read_cache()
     return True, msg, joined
+
+
+# ============================================================
+# 명예의 전당 — 공식 마라톤 대회 기록 (race_records)
+# ============================================================
+# 개인 러닝(runs)과는 별도 컬렉션에 쌓는다. 기존 기록·사진·대회 데이터는 건드리지 않고,
+# 공식 대회에서 나온 기록만 종목(5k/10k/half/full)별로 모아 1·2·3위를 보여준다.
+#   · 회원이 직접 올리면 status="pending" → 운영진(관리자) 확인 후 "approved" → 전당 반영
+#   · 관리자가 올리면 바로 "approved"(운영진이 확인한 기록이므로)
+#   · 반려는 삭제하지 않고 status="rejected"로 남겨 회원에게 사유를 보여준다.
+def _clean_race_name(name) -> str:
+    return re.sub(r"\s+", " ", str(name or "").strip())[:MAX_RACE_NAME]
+
+
+def add_race_record(user: dict, event, race_name, race_date, hours=0, minutes=0, seconds=0,
+                    proof_url="", note="", marathon_id="", auto_approve=None):
+    """공식 마라톤 대회 기록을 올린다. (성공, 안내문, id)
+
+    auto_approve는 관리자만 쓸 수 있다(일반 회원이 True를 넘겨도 pending으로 저장된다).
+    """
+    key = logic.hof_event_key(event)
+    if not key:
+        return False, "종목(5KM · 10KM · Half · Full)을 선택해주세요.", None
+    name = _clean_race_name(race_name)
+    if not name:
+        return False, "대회명을 입력해주세요.", None
+    try:
+        date_iso = logic.parse_date(race_date).isoformat()
+    except Exception:
+        return False, "대회 날짜를 선택해주세요.", None
+    if date_iso > logic.today_kst():
+        return False, "대회 날짜는 오늘 이후로는 등록할 수 없어요.", None
+    duration = logic.parse_hms(hours, minutes, seconds)
+    problem = logic.record_time_problem(key, duration)
+    if problem:
+        return False, problem, None
+    db = get_db()
+    dup = db.race_records.find_one({"user_id": user["id"], "event": key, "race_date": date_iso,
+                                    "status": {"$ne": "rejected"}})
+    if dup:
+        return False, "같은 대회·종목으로 이미 등록한 기록이 있어요. 기존 기록을 수정하거나 삭제해주세요.", None
+    is_admin = bool((user or {}).get("is_admin"))
+    approved = is_admin if auto_approve is None else (bool(auto_approve) and is_admin)
+    doc = {
+        "user_id": user["id"], "nickname": user["nickname"],
+        "department": user.get("department", ""),
+        "event": key, "distance_km": HOF_KM[key], "time_sec": duration,
+        "race_name": name, "race_date": date_iso,
+        "proof_url": _clean_link(proof_url), "note": (note or "").strip()[:300],
+        "marathon_id": str(marathon_id or "")[:40],
+        "status": "approved" if approved else "pending",
+        "source": "manual",
+        "created_at": _now(), "updated_at": _now(),
+    }
+    if approved:
+        doc["approved_by"] = user.get("nickname", "운영진")
+        doc["approved_at"] = _now()
+    res = db.race_records.insert_one(doc)
+    rid = str(res.inserted_id)
+    clear_read_cache()
+    label = HOF_LABELS[key]
+    stamp = logic.fmt_record_time(duration)
+    if approved:
+        return True, f"{label} {stamp} 공식 기록을 등록했어요! 명예의 전당에 올랐습니다 🏆", rid
+    return True, f"{label} {stamp} 기록을 올렸어요. 운영진 확인 후 명예의 전당에 올라가요.", rid
+
+
+def update_race_record(record_id, user: dict, event=None, race_name=None, race_date=None,
+                       hours=None, minutes=None, seconds=None, proof_url=None, note=None):
+    """공식 기록 수정. 일반 회원이 수정하면 다시 '확인 중'으로 돌아간다(관리자는 바로 인정)."""
+    db = get_db()
+    oid = _oid(record_id)
+    rec = db.race_records.find_one({"_id": oid}) if oid else None
+    if not rec:
+        return False, "기록을 찾을 수 없어요."
+    is_admin = bool((user or {}).get("is_admin"))
+    if rec.get("user_id") != user["id"] and not is_admin:
+        return False, "올린 사람 또는 관리자만 수정할 수 있어요."
+
+    patch: dict = {}
+    key = logic.hof_event_key(rec.get("event"))
+    if event is not None:
+        key = logic.hof_event_key(event)
+        if not key:
+            return False, "종목(5KM · 10KM · Half · Full)을 선택해주세요."
+        patch["event"] = key
+        patch["distance_km"] = HOF_KM[key]
+    if race_name is not None:
+        name = _clean_race_name(race_name)
+        if not name:
+            return False, "대회명을 입력해주세요."
+        patch["race_name"] = name
+    if race_date is not None:
+        try:
+            date_iso = logic.parse_date(race_date).isoformat()
+        except Exception:
+            return False, "대회 날짜를 선택해주세요."
+        if date_iso > logic.today_kst():
+            return False, "대회 날짜는 오늘 이후로는 등록할 수 없어요."
+        patch["race_date"] = date_iso
+    if hours is not None or minutes is not None or seconds is not None:
+        patch["time_sec"] = logic.parse_hms(hours or 0, minutes or 0, seconds or 0)
+    problem = logic.record_time_problem(key, patch.get("time_sec", rec.get("time_sec")))
+    if problem:
+        return False, problem
+    if proof_url is not None:
+        patch["proof_url"] = _clean_link(proof_url)
+    if note is not None:
+        patch["note"] = str(note).strip()[:300]
+    if not patch:
+        return False, "바꿀 내용이 없어요."
+
+    dup = db.race_records.find_one({
+        "user_id": rec.get("user_id"), "event": patch.get("event", key),
+        "race_date": patch.get("race_date", rec.get("race_date")),
+        "_id": {"$ne": rec["_id"]}, "status": {"$ne": "rejected"},
+    })
+    if dup:
+        return False, "같은 대회·종목으로 이미 등록한 기록이 있어요."
+
+    if is_admin:
+        patch.update({"status": "approved", "approved_by": user.get("nickname", "운영진"),
+                      "approved_at": _now()})
+        db.race_records.update_one({"_id": rec["_id"]}, {"$unset": {"reject_reason": ""}})
+    else:
+        patch["status"] = "pending"
+        db.race_records.update_one({"_id": rec["_id"]}, {"$unset": {
+            "approved_by": "", "approved_at": "", "reject_reason": ""}})
+    patch["updated_at"] = _now()
+    db.race_records.update_one({"_id": rec["_id"]}, {"$set": patch})
+    clear_read_cache()
+    if is_admin:
+        return True, "공식 기록을 수정했어요."
+    return True, "수정했어요. 운영진 확인 후 다시 명예의 전당에 반영돼요."
+
+
+def delete_race_record(record_id, user: dict):
+    """공식 기록 삭제(올린 사람 본인 또는 관리자)."""
+    db = get_db()
+    oid = _oid(record_id)
+    rec = db.race_records.find_one({"_id": oid}) if oid else None
+    if not rec:
+        return False, "기록을 찾을 수 없어요."
+    if rec.get("user_id") != user["id"] and not (user or {}).get("is_admin"):
+        return False, "올린 사람 또는 관리자만 삭제할 수 있어요."
+    db.race_records.delete_one({"_id": rec["_id"]})
+    clear_read_cache()
+    return True, "공식 기록을 삭제했어요."
+
+
+def approve_race_record(record_id, admin: dict):
+    """관리자가 '확인 중' 기록을 승인해 명예의 전당에 올린다."""
+    if not (admin or {}).get("is_admin"):
+        return False, "관리자만 승인할 수 있어요."
+    db = get_db()
+    oid = _oid(record_id)
+    rec = db.race_records.find_one({"_id": oid}) if oid else None
+    if not rec:
+        return False, "기록을 찾을 수 없어요."
+    if rec.get("status") == "approved":
+        return True, "이미 명예의 전당에 올라간 기록이에요."
+    db.race_records.update_one({"_id": rec["_id"]}, {
+        "$set": {"status": "approved", "approved_by": admin.get("nickname", "운영진"),
+                 "approved_at": _now(), "updated_at": _now()},
+        "$unset": {"reject_reason": ""},
+    })
+    clear_read_cache()
+    label = HOF_LABELS.get(logic.hof_event_key(rec.get("event")) or "", "")
+    return True, (f"{rec.get('nickname', '회원')}님의 {label} "
+                  f"{logic.fmt_record_time(rec.get('time_sec'))} 기록을 승인했어요.")
+
+
+def reject_race_record(record_id, admin: dict, reason: str = ""):
+    """관리자가 기록을 반려한다(기록은 남겨 회원에게 사유를 보여준다)."""
+    if not (admin or {}).get("is_admin"):
+        return False, "관리자만 반려할 수 있어요."
+    db = get_db()
+    oid = _oid(record_id)
+    rec = db.race_records.find_one({"_id": oid}) if oid else None
+    if not rec:
+        return False, "기록을 찾을 수 없어요."
+    db.race_records.update_one({"_id": rec["_id"]}, {"$set": {
+        "status": "rejected", "reject_reason": str(reason or "").strip()[:200],
+        "rejected_by": admin.get("nickname", "운영진"), "updated_at": _now(),
+    }})
+    clear_read_cache()
+    return True, f"{rec.get('nickname', '회원')}님의 기록을 반려했어요."
+
+
+@_read_cached()
+def list_race_records(status: Optional[str] = None, event=None, limit: int = 500) -> list:
+    """공식 대회 기록 목록. status/event를 주면 그 값으로만 거른다."""
+    query: dict = {}
+    if status:
+        query["status"] = status
+    if event:
+        key = logic.hof_event_key(event)
+        if not key:
+            return []
+        query["event"] = key
+    return list(get_db().race_records.find(query)
+                .sort([("race_date", DESCENDING), ("time_sec", ASCENDING)])
+                .limit(max(1, int(limit))))
+
+
+@_read_cached()
+def hall_of_fame(top: int = 3) -> dict:
+    """종목별 1·2·3위(승인된 공식 기록만, 한 사람은 최고 기록 하나)."""
+    return logic.hof_board(list_race_records(status="approved"), top=top)
+
+
+@_read_cached()
+def hall_of_fame_counts() -> dict:
+    """종목별 공식 기록 보유 인원."""
+    return logic.hof_participant_count(list_race_records(status="approved"))
+
+
+@_read_cached()
+def my_race_records(user_id) -> list:
+    return list(get_db().race_records.find({"user_id": str(user_id)})
+                .sort([("race_date", DESCENDING), ("created_at", DESCENDING)]))
+
+
+@_read_cached()
+def pending_race_records(limit: int = 60) -> list:
+    """운영진 확인을 기다리는 공식 기록(오래된 신청부터)."""
+    return list(get_db().race_records.find({"status": "pending"})
+                .sort("created_at", ASCENDING).limit(max(1, int(limit))))
+
+
+def pending_race_record_count() -> int:
+    return get_db().race_records.count_documents({"status": "pending"})
+
+
+# ---- 기존 데이터 호환: runs 안에 '공식 대회' 표시가 있는 기록을 전당으로 옮긴다
+def legacy_official_runs(limit: int = 500) -> list:
+    """runs 컬렉션에서 공식 대회 표시(official/race_name 등)가 있는 기록을 찾는다."""
+    query = {"$or": [{"official": True}, {"is_official": True}, {"official_record": True},
+                      {"race_name": {"$exists": True, "$nin": ["", None]}}]}
+    return list(get_db().runs.find(query).sort("date", ASCENDING).limit(max(1, int(limit))))
+
+
+def import_legacy_official_records(admin: dict, dry_run: bool = True) -> dict:
+    """기존 러닝 기록 중 공식 대회 표시가 있는 것을 명예의 전당으로 옮긴다(중복은 건너뜀).
+
+    dry_run=True면 무엇이 옮겨질지만 계산한다(저장 없음).
+    """
+    if not (admin or {}).get("is_admin"):
+        return {"ok": False, "error": "관리자만 실행할 수 있어요.", "rows": []}
+    found = legacy_official_runs()
+    rows, imported, skipped = [], 0, 0
+    db = get_db()
+    for run in found:
+        event = (logic.hof_event_key(run.get("event") or run.get("distance_type")
+                                     or run.get("race_event"))
+                 or logic.hof_event_from_km(run.get("distance_km")))
+        name = _clean_race_name(run.get("race_name") or run.get("race")
+                                or run.get("course") or "공식 대회")
+        date_iso = str(run.get("date") or "")[:10]
+        duration = int(run.get("duration_sec") or 0)
+        label = HOF_LABELS.get(event or "", "?")
+        row = {"nickname": str(run.get("nickname") or "회원"), "event": label,
+               "time": logic.fmt_record_time(duration), "race_name": name, "race_date": date_iso,
+               "status": "가져올 예정"}
+        rows.append(row)
+        if not event or logic.record_time_problem(event, duration):
+            row["status"] = "건너뜀(종목·기록 확인 필요)"
+            skipped += 1
+            continue
+        source = f"legacy_run:{run.get('_id')}"
+        if db.race_records.find_one({"source": source}) or db.race_records.find_one({
+                "user_id": str(run.get("user_id")), "event": event, "race_date": date_iso,
+                "time_sec": duration}):
+            row["status"] = "이미 있음"
+            skipped += 1
+            continue
+        if dry_run:
+            continue
+        db.race_records.insert_one({
+            "user_id": str(run.get("user_id")), "nickname": str(run.get("nickname") or "회원"),
+            "department": str(run.get("department") or ""),
+            "event": event, "distance_km": HOF_KM[event], "time_sec": duration,
+            "race_name": name, "race_date": date_iso, "proof_url": "",
+            "note": "기존 러닝 기록에서 가져옴", "marathon_id": "",
+            "status": "approved", "source": source,
+            "approved_by": admin.get("nickname", "운영진"), "approved_at": _now(),
+            "created_at": _now(), "updated_at": _now(),
+        })
+        row["status"] = "가져옴"
+        imported += 1
+    if not dry_run:
+        clear_read_cache()
+    return {"ok": True, "found": len(found), "imported": imported, "skipped": skipped,
+            "dry_run": dry_run, "rows": rows}
 
 
 def mark_help_seen(user_id):

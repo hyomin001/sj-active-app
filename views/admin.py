@@ -366,6 +366,132 @@ def _events_admin(user: dict):
                 st.rerun()
 
 
+# ---------------------------------------------------------------- 명예의 전당
+def _hall_admin(user: dict):
+    """회원이 올린 공식 대회 기록 승인·반려 + 승인된 기록 수정·삭제 + 기존 기록 가져오기."""
+    from utils.constants import HOF_EVENT_KEYS, HOF_LABELS
+
+    waiting = db.pending_race_records()
+    approved = db.list_race_records(status="approved")
+    ui.md(ui.section("🏆 명예의 전당 관리",
+                     f"확인 대기 {len(waiting)}건 · 공식 인정 {len(approved)}건"))
+    st.caption("회원이 올린 기록을 확인해 승인하면 명예의 전당에 바로 반영돼요. "
+               "관리자가 직접 올린 기록은 확인한 것으로 보고 자동 승인됩니다.")
+
+    if not waiting:
+        ui.md(ui.empty("✅", "확인을 기다리는 공식 기록이 없어요."))
+    for r in waiting:
+        rid = str(r["_id"])
+        key = logic.hof_event_key(r.get("event")) or ""
+        label = HOF_LABELS.get(key, "?")
+        posted = r.get("created_at").strftime("%m/%d %H:%M") if r.get("created_at") else ""
+        proof = r.get("proof_url") or ""
+        proof_html = (f'<div class="m"><a href="{ui.esc(proof)}" target="_blank">🔗 증빙 링크</a></div>'
+                      if proof.startswith("http") else "")
+        note_html = f'<div class="m">📝 {ui.esc(r.get("note"))}</div>' if r.get("note") else ""
+        ui.md(
+            f'<div class="sj-card" style="border-color:rgba(255,201,58,.35)">'
+            f'<div class="sj-row"><span class="sj-chip gold">{label}</span>'
+            f'<span class="sj-hof-time">{ui.esc(logic.fmt_record_time(r.get("time_sec")))}</span></div>'
+            f'<div style="font-weight:900;margin-top:6px">{ui.esc(r.get("nickname", ""))} · {ui.esc(r.get("department", ""))}</div>'
+            f'<div class="sj-muted">🏁 {ui.esc(r.get("race_name", ""))} · {ui.esc(str(r.get("race_date", ""))[:10])} · 신청 {posted}</div>'
+            f'{note_html}{proof_html}</div>'
+        )
+        with st.form(f"hof_review_{rid}"):
+            reason = st.text_input("반려 사유 (반려할 때만)", key=f"hof_reason_{rid}",
+                                   placeholder="예: 공식 기록 조회가 되지 않아요")
+            c1, c2 = st.columns(2)
+            approve = c1.form_submit_button("✅ 승인", type="primary", use_container_width=True)
+            reject = c2.form_submit_button("⛔ 반려", use_container_width=True)
+        if approve:
+            with st.spinner("기록을 승인하고 있어요..."):
+                ok, msg = db.approve_race_record(rid, user)
+            flash(msg, "success" if ok else "error")
+            st.rerun()
+        if reject:
+            with st.spinner("기록을 반려하고 있어요..."):
+                ok, msg = db.reject_race_record(rid, user, reason)
+            flash(msg, "success" if ok else "error")
+            st.rerun()
+
+    st.write("")
+    status_label = st.selectbox("기록 목록", ["공식 인정", "확인 대기", "반려", "전체"], key="hof_adm_status")
+    status = {"공식 인정": "approved", "확인 대기": "pending", "반려": "rejected"}.get(status_label)
+    rows = db.list_race_records(status=status, limit=200)
+    st.caption(f"{status_label} {len(rows)}건")
+    if not rows:
+        ui.md(ui.empty("🏆", "해당하는 기록이 없어요."))
+    for r in rows:
+        rid = str(r["_id"])
+        key = logic.hof_event_key(r.get("event")) or "5k"
+        head = (f'{HOF_LABELS.get(key, "?")} · {r.get("nickname", "?")} · '
+                f'{logic.fmt_record_time(r.get("time_sec"))} · {r.get("race_name", "")}')
+        with st.expander(head):
+            with st.form(f"hof_edit_{rid}"):
+                event_label = st.selectbox("종목", [HOF_LABELS[k] for k in HOF_EVENT_KEYS],
+                                           index=HOF_EVENT_KEYS.index(key), key=f"hof_ev_{rid}")
+                c1, c2 = st.columns([1.4, 1])
+                name = c1.text_input("대회명", value=r.get("race_name", ""), key=f"hof_nm_{rid}")
+                try:
+                    cur_date = logic.parse_date(r.get("race_date"))
+                except Exception:
+                    cur_date = logic.now_kst().date()
+                date_pick = c2.date_input("대회 날짜", value=cur_date,
+                                          max_value=logic.now_kst().date(), format="YYYY-MM-DD",
+                                          key=f"hof_dt_{rid}")
+                dur = int(r.get("time_sec") or 0)
+                hh, rem = divmod(dur, 3600)
+                mm, ss = divmod(rem, 60)
+                t1, t2, t3 = st.columns(3)
+                h_in = t1.number_input("시", min_value=0, max_value=9, value=hh, step=1, key=f"hof_h_{rid}")
+                m_in = t2.number_input("분", min_value=0, max_value=59, value=mm, step=1, key=f"hof_m_{rid}")
+                s_in = t3.number_input("초", min_value=0, max_value=59, value=ss, step=5, key=f"hof_s_{rid}")
+                proof = st.text_input("증빙 링크", value=r.get("proof_url", ""), key=f"hof_pf_{rid}")
+                note = st.text_input("메모", value=r.get("note", ""), key=f"hof_nt_{rid}")
+                if st.form_submit_button("💾 수정 저장", type="primary", use_container_width=True):
+                    with st.spinner("기록을 수정하고 있어요..."):
+                        ok, msg = db.update_race_record(
+                            rid, user, event=logic.hof_event_key(event_label), race_name=name,
+                            race_date=date_pick.isoformat(), hours=h_in, minutes=m_in,
+                            seconds=s_in, proof_url=proof, note=note)
+                    flash(msg, "success" if ok else "error")
+                    if ok:
+                        st.rerun()
+            st.caption(f'올린 사람 {r.get("nickname","")} · 상태 {r.get("status","")}'
+                       + (f' · 승인 {r["approved_by"]}' if r.get("approved_by") else "")
+                       + (f' · 반려 사유 {r["reject_reason"]}' if r.get("reject_reason") else ""))
+            if st.button("🗑 기록 삭제", key=f"hof_adm_del_{rid}", use_container_width=True):
+                with st.spinner("기록을 삭제하고 있어요..."):
+                    ok, msg = db.delete_race_record(rid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+
+    with st.expander("🧩 기존 러닝 기록에서 공식 대회 기록 가져오기"):
+        st.caption("runs 컬렉션에 '공식 대회' 표시(official/race_name 등)가 있는 기록을 찾아 전당으로 옮겨요. "
+                   "이미 옮겼거나 같은 기록이 있으면 건너뜁니다.")
+        c1, c2 = st.columns(2)
+        with c1:
+            if st.button("미리보기", key="hof_legacy_preview", use_container_width=True):
+                st.session_state["hof_legacy_result"] = db.import_legacy_official_records(user, dry_run=True)
+        with c2:
+            if st.button("가져오기 실행", key="hof_legacy_run", type="primary", use_container_width=True):
+                with st.spinner("기존 기록을 확인하고 있어요..."):
+                    st.session_state["hof_legacy_result"] = db.import_legacy_official_records(user, dry_run=False)
+                st.rerun()
+        res = st.session_state.get("hof_legacy_result")
+        if res:
+            if not res.get("ok"):
+                st.error(res.get("error", "실행할 수 없어요."))
+            else:
+                st.caption(f'대상 {res["found"]}건 · 가져옴 {res["imported"]}건 · 건너뜀 {res["skipped"]}건'
+                           + (" · 미리보기(저장 안 함)" if res.get("dry_run") else ""))
+                for row in res.get("rows", [])[:30]:
+                    ui.md(f'<div class="sj-li"><div style="flex:1;min-width:0">'
+                          f'<div class="t">{ui.esc(row["nickname"])} · {ui.esc(row["event"])} {ui.esc(row["time"])}</div>'
+                          f'<div class="m">{ui.esc(row["race_name"])} · {ui.esc(row["race_date"])} · {ui.esc(row["status"])}</div>'
+                          f'</div></div>')
+
+
 def render(user: dict):
     if not user.get("is_admin"):
         st.error("관리자만 접근할 수 있는 페이지예요.")
@@ -412,12 +538,18 @@ def render(user: dict):
     _photo_storage()
     st.write("")
 
-    t1, t2, t3, t4, t5 = st.tabs(["👥 회원", "🏃 기록", "💬 소통", "📅 일정·투표", "📢 공지·신고"])
-    with t1:
+    labels = ["👥 회원", "🏃 기록", "🏆 전당", "💬 소통", "📅 일정·투표", "📢 공지·신고"]
+    if st.session_state.pop("admin_section", None) == "hof":
+        # 명예의 전당 화면의 '확인하러 가기'로 들어오면 전당 탭이 먼저 열리게 한다
+        labels = ["🏆 전당"] + [x for x in labels if x != "🏆 전당"]
+    by_label = dict(zip(labels, st.tabs(labels)))
+    with by_label["👥 회원"]:
         _members(user)
-    with t2:
+    with by_label["🏃 기록"]:
         _runs(user)
-    with t3:
+    with by_label["🏆 전당"]:
+        _hall_admin(user)
+    with by_label["💬 소통"]:
         s1, s2, s3 = st.tabs(["💬 톡방", "🎋 대나무숲", "📸 갤러리"])
         with s1:
             _chat(user)
@@ -425,11 +557,11 @@ def render(user: dict):
             _bamboo_admin(user)
         with s3:
             _gallery_admin(user)
-    with t4:
+    with by_label["📅 일정·투표"]:
         _events_admin(user)
         st.write("")
         _polls(user)
-    with t5:
+    with by_label["📢 공지·신고"]:
         _notices(user)
         st.write("")
         _reports(user)

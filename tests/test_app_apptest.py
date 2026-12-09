@@ -18,7 +18,7 @@ from utils import db
 from utils.constants import SECURITY_QUESTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
-PAGES = ["home", "runs", "events", "chat", "gallery", "plaza", "club", "my", "admin"]
+PAGES = ["home", "runs", "events", "hall", "chat", "gallery", "plaza", "club", "my", "admin"]
 
 
 class _FakeSecrets(dict):
@@ -75,6 +75,9 @@ def seeded():
 
     db.draw_mission(admin["id"])
     db.check_in(admin["id"])
+    # 명예의 전당: 관리자 기록은 바로 인정, 동료 기록은 운영진 확인 대기
+    assert db.add_race_record(admin, "10km", "2026 서울하프마라톤", "2026-10-18", 0, 45, 12)[0]
+    assert db.add_race_record(mate, "half", "2026 춘천마라톤", "2026-10-25", 1, 52, 30)[0]
     return admin, mate
 
 

@@ -154,6 +154,7 @@ NAV = [
     ("home", "🏠", "홈"),
     ("runs", "🏃", "러닝"),
     ("events", "📅", "일정"),
+    ("hall", "🏆", "명예전당"),
     ("chat", "💬", "톡방"),
     ("gallery", "📸", "갤러리"),
     ("plaza", "🎋", "광장"),
@@ -183,6 +184,9 @@ def render_app(user: dict):
     elif page == "events":
         from views import events
         events.render(user)
+    elif page == "hall":
+        from views import hall
+        hall.render(user)
     elif page == "chat":
         from views import chat
         chat.render(user)

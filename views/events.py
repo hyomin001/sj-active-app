@@ -450,6 +450,14 @@ def _marathon_block(m: dict, user: dict):
                 st.rerun()
 
 
+def _hof_prefill_from_marathon(m: dict) -> dict:
+    """지난 대회 카드에서 '공식 기록 등록'으로 넘길 때 채울 값(명예의 전당)."""
+    event = next((logic.hof_event_key(d) for d in (m.get("distances") or [])
+                  if logic.hof_event_key(d)), None)
+    return {"race_name": m.get("title", ""), "race_date": str(m.get("date") or "")[:10],
+            "event": event, "marathon_id": str(m.get("_id", ""))}
+
+
 def _marathons_section(user: dict):
     today = logic.today_kst()
     all_m = db.list_marathons(include_past=True, limit=100)
@@ -472,6 +480,12 @@ def _marathons_section(user: dict):
             for m in sorted(past, key=lambda x: str(x.get("date")), reverse=True)[:10]:
                 joined, _c = db.marathon_joined(m, user["id"])
                 ui.md(ui.marathon_card(m, joined))
+                if st.button(f'🏆 {m.get("title", "")} 공식 기록 등록',
+                             key=f'hof_from_mara_{m["_id"]}', use_container_width=True):
+                    st.session_state["hof_prefill"] = _hof_prefill_from_marathon(m)
+                    st.session_state["page"] = "hall"
+                    st.rerun()
+            st.caption("대회를 완주했다면 공식 기록(칩 기록)을 명예의 전당에 올려보세요. 버튼을 누르면 대회명·날짜가 미리 채워져요.")
     ui.md('<div class="sj-divider"></div>')
 
 

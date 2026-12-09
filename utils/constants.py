@@ -8,7 +8,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "SJ Active"
 APP_TAGLINE = "삼지전자 러닝 & 운동 동호회"
-APP_VERSION = "2.6.0"
+APP_VERSION = "2.7.0"
 DEFAULT_INVITE_CODE = "SJACTIVE"
 DEFAULT_CHALLENGE_TARGET_KM = 300.0
 
@@ -124,6 +124,28 @@ EVENT_TYPES = ["정기모임", "번개"]
 RSVP_OPTIONS = ["참석", "미정", "불참"]
 # 마라톤 대회 코스/종목 후보(직접 입력도 가능)
 MARATHON_DISTANCES = ["5km", "10km", "하프", "풀"]
+
+# ================= 명예의 전당 (Hall of Fame) =================
+# 공식 마라톤 대회 기록만 종목별 1·2·3위로 보여준다. 개인 러닝(연습·자유 러닝)은 집계하지 않는다.
+# aliases는 기존 데이터·직접 입력을 종목 키로 맞추기 위한 별칭이다(대소문자·공백 무시).
+HOF_EVENTS = [
+    {"key": "5k", "label": "5KM", "km": 5.0,
+     "aliases": ["5km", "5k", "5", "5키로", "오킬로", "5km대회"]},
+    {"key": "10k", "label": "10KM", "km": 10.0,
+     "aliases": ["10km", "10k", "10", "10키로", "십킬로", "10km대회"]},
+    {"key": "half", "label": "Half", "km": 21.0975,
+     "aliases": ["half", "하프", "하프마라톤", "21km", "21.0975km", "21.1km", "21.0975", "21.1"]},
+    {"key": "full", "label": "Full", "km": 42.195,
+     "aliases": ["full", "풀", "풀마라톤", "42km", "42.195km", "42.2km", "42.195", "42.2"]},
+]
+HOF_EVENT_KEYS = [e["key"] for e in HOF_EVENTS]
+HOF_EVENT_BY_KEY = {e["key"]: e for e in HOF_EVENTS}
+HOF_LABELS = {e["key"]: e["label"] for e in HOF_EVENTS}
+HOF_KM = {e["key"]: e["km"] for e in HOF_EVENTS}
+# 입력 실수 방지용 상·하한: 2:30/km보다 빠르거나, 종목별 상한을 넘는 시간은 받지 않는다.
+HOF_MIN_PACE_SEC = 150
+HOF_MAX_SEC = {"5k": 3 * 3600, "10k": 4 * 3600, "half": 6 * 3600, "full": 9 * 3600}
+HOF_STATUS_LABELS = {"approved": "공식 인정", "pending": "운영진 확인 중", "rejected": "반려됨"}
 AFTERPARTY_OPTIONS = ["삼겹살", "고기", "치킨", "국밥", "뼈해장국", "소바", "회", "피자", "마라탕", "술 한잔", "없음(바로 해산)"]
 
 # ================= 레벨 / 등급 =================
