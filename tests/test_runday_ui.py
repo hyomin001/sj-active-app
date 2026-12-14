@@ -74,6 +74,16 @@ def test_login_screen_is_rebranded_and_open_signup(seeded):
     assert invite_boxes == []
 
 
+def test_no_unrendered_placeholders_in_login(seeded):
+    """f-string이 아닌 HTML에 {APP_NAME} 같은 자리표시자가 그대로 노출되면 안 된다(실서비스에서 발견된 버그)."""
+    at = _app()
+    at.run()
+    text = _html_text(at)
+    assert "{APP_" not in text
+    assert "APP_TAGLINE" not in text
+    assert "RUNDAY" in text
+
+
 def test_brand_constants():
     assert APP_NAME == "RunDay"
     assert APP_VERSION.startswith("3.")

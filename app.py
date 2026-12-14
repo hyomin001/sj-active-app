@@ -30,7 +30,7 @@ def _auth_screen():
     just_logged_out = st.session_state.pop("_sj_suppress_expired_notice", False)
     if not just_logged_out and session.stored_token():
         st.info("이 기기의 이전 로그인 세션이 만료됐어요. 다시 로그인해주세요.")
-    ui.md("""
+    ui.md(f"""
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
     <span class="sj-dot"></span>
@@ -140,7 +140,7 @@ def _auth_screen():
                     else:
                         st.error(msg)
 
-    ui.md("""
+    ui.md(f"""
 <div style="text-align:center;margin-top:22px" class="sj-muted">
   <span style="font-size:11px">{APP_NAME} · {APP_TAGLINE} · 데이터는 MongoDB(sj_active)에만 저장됩니다</span>
 </div>""")
