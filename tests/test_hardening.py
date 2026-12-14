@@ -297,7 +297,10 @@ def test_poll_validation():
 
 # ---------------------------------------------------------------- 6. 화면 표시 토글
 def test_feature_toggles_default_on_and_persist():
-    assert db.get_features() == {"ranking": True, "rival": True, "race": True}
+    features = db.get_features()
+    assert features["ranking"] is True and features["rival"] is True and features["race"] is True
+    # v3.0.0에서 코스 지도·AI 코치·러닝 피드 토글이 추가됐다(기본값 ON)
+    assert features["courses"] is True and features["coach"] is True and features["feed"] is True
     assert db.set_feature("ranking", False)[0]
     assert db.get_features()["ranking"] is False
     assert db.get_features()["rival"] is True

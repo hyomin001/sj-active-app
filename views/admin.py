@@ -266,7 +266,7 @@ def _photo_storage():
 
 
 def _features(user: dict):
-    """랭킹·라이벌·레이스 표시 ON/OFF (기본값 ON)."""
+    """랭킹·라이벌·레이스·코스·AI 코치·피드 표시 ON/OFF (기본값 ON)."""
     ui.md(ui.section("⚙️ 화면 표시 설정", "회칙: 기록은 개인 간 경쟁보다 본인 향상 중심"))
     feats = db.get_features()
     with st.form("feature_form"):
@@ -499,9 +499,9 @@ def render(user: dict):
     ui.md(ui.hero("ADMIN", "관리자 페이지", "회원 · 기록 · 톡방 · 광장 · 일정을 관리합니다",
                   right='<span class="sj-chip coral">운영진 전용</span>'))
 
-    if db.invite_code().strip().upper() == DEFAULT_INVITE_CODE.strip().upper():
-        st.warning("초대코드가 기본값 그대로예요. Streamlit Secrets의 CLUB_INVITE_CODE를 동호회 전용 코드로 바꿔주세요. "
-                   "기본값을 아는 사람은 누구나 가입할 수 있어요.")
+    if db.invite_required() and db.invite_code().strip().upper() == DEFAULT_INVITE_CODE.strip().upper():
+        st.warning("비공개 모드인데 초대코드가 기본값 그대로예요. Streamlit Secrets의 CLUB_INVITE_CODE를 "
+                   "원하는 코드로 바꿔주세요. 기본값을 아는 사람은 누구나 가입할 수 있어요.")
 
     db_stats = {
         "members": db.get_db().users.count_documents({}),
@@ -519,10 +519,22 @@ def render(user: dict):
     ], 4))
     st.write("")
 
-    ui.md(f'<div class="sj-card"><div class="sj-row"><span class="sj-chip cyan">🔑 초대코드</span>'
-          f'<span style="font-weight:900;letter-spacing:.12em">{ui.esc(db.invite_code())}</span></div>'
-          f'<div class="sj-muted" style="margin-top:6px">신규 회원은 이 코드(대소문자 무관)를 입력해야 가입할 수 있어요. '
-          f'변경은 Streamlit Secrets의 CLUB_INVITE_CODE에서.</div></div>')
+    invite_on = db.invite_required()
+    ui.md(f'<div class="sj-card"><div class="sj-row">'
+          f'<span class="sj-chip {"coral" if invite_on else "volt"}">🔑 가입 방식</span>'
+          f'<span style="font-weight:900;letter-spacing:.02em">'
+          f'{"비공개(초대코드 필요)" if invite_on else "오픈 가입(누구나 바로)"}</span></div>'
+          f'<div class="sj-muted" style="margin-top:6px">'
+          f'{"신규 회원은 초대코드(대소문자 무관)를 입력해야 가입할 수 있어요." if invite_on else "초대코드 없이 누구나 가입할 수 있어요."} '
+          f'코드 값은 Streamlit Secrets의 CLUB_INVITE_CODE에서 바꿉니다.</div></div>')
+    with st.expander("🔑 초대코드 필수로 바꾸기 · 오픈 가입으로 되돌리기"):
+        st.caption("RunDay 기본값은 오픈 가입이에요. 지인끼리만 쓰고 싶을 때만 초대코드를 켜세요.")
+        want_invite = st.toggle("초대코드가 있어야 가입 가능", value=invite_on, key="admin_invite_toggle")
+        if st.button("가입 방식 저장", key="admin_invite_save", use_container_width=True):
+            ok, msg = db.set_invite_required(want_invite)
+            flash(msg, "success" if ok else "error")
+            st.rerun()
+        st.caption(f"현재 코드 · {db.invite_code()}")
 
     with st.expander("🏁 챌린지 목표 설정"):
         ch = db.get_challenge()

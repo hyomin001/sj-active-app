@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""일정(정모/번개) · 다중 투표 · 참석자 명단 + 일반 투표(익명·복수 선택·마감)."""
+"""일정(정모/번개) · 대회 참가 보드(AI 코치 로드맵 연동) · 다중 투표 + 일반 투표."""
 import datetime as dt
 
 import streamlit as st
 
-from utils import db, logic, ui
+from utils import coach, db, logic, ui
 from utils.constants import MARATHON_DISTANCES, AFTERPARTY_OPTIONS, COURSES, EVENT_TYPES, RSVP_OPTIONS
 from utils.flash import flash
 
@@ -422,9 +422,42 @@ def _marathon_block(m: dict, user: dict):
         if st.button(label, key=f"mjoin_{mid}", use_container_width=True,
                      type="secondary" if joined else "primary"):
             with st.spinner("참가 상태를 바꾸고 있어요..."):
-                ok, msg, _now_joined = db.toggle_marathon_participant(mid, user)
-            flash(msg, "success" if ok else "error")
+                ok, msg, now_joined = db.toggle_marathon_participant(mid, user)
+                goal_msg = ""
+                if ok and now_joined:
+                    # 참가를 누르면 그 대회를 목표로 잡고 AI 코치 로드맵을 바로 만들어 준다
+                    event_key = next((logic.hof_event_key(d) for d in (m.get("distances") or [])
+                                      if logic.hof_event_key(d)), None)
+                    race_date = str(m.get("date") or "")[:10]
+                    if event_key and race_date >= logic.today_kst():
+                        okg, goal_msg = db.set_goal(user["id"], m.get("title", ""), event_key, race_date)
+                        if okg:
+                            st.session_state["roadmap_marathon"] = mid
+            flash(msg + (f" · {goal_msg}" if goal_msg else ""), "success" if ok else "error")
             st.rerun()
+    if st.session_state.get("roadmap_marathon") == mid:
+        goal = db.get_goal(user["id"])
+        road = coach.race_roadmap(goal, runs=db.my_runs(user["id"], limit=120)) if goal else {"ok": False}
+        if road.get("ok"):
+            ui.md(ui.roadmap_block(road))
+            sessions = coach.sessions_for_week(road.get("current"), road["goal"]["distance"])
+            if sessions:
+                ui.md("".join(
+                    f'<div class="sj-li" style="margin-bottom:6px"><div style="min-width:26px;text-align:center;'
+                    f'font-weight:900;color:#B6FF3B">{s["day"]}</div>'
+                    f'<div style="flex:1;min-width:0"><div class="t">{ui.esc(s["title"])}</div>'
+                    f'<div class="m">{ui.esc(s["detail"])}</div></div></div>' for s in sessions))
+            c1, c2 = st.columns(2)
+            with c1:
+                if st.button("🤖 AI 코치에서 자세히", key=f"road_coach_{mid}", type="primary",
+                             use_container_width=True):
+                    st.session_state.pop("roadmap_marathon", None)
+                    st.session_state["page"] = "coach"
+                    st.rerun()
+            with c2:
+                if st.button("닫기", key=f"road_close_{mid}", use_container_width=True):
+                    st.session_state.pop("roadmap_marathon", None)
+                    st.rerun()
     if owner:
         with cols[1]:
             if st.button("✏️ 수정", key=f"medit_{mid}", use_container_width=True):

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SJ Active 순수 로직 모음.
+"""RunDay 순수 로직 모음.
 
 Streamlit·MongoDB에 전혀 의존하지 않는다. 페이스 계산, 레벨/EXP, 스트릭,
 뱃지 판정, 챌린지 달성률, N빵 정산, 라이벌 승부처럼 "계산"에 해당하는 것만
@@ -531,7 +531,7 @@ def settlement_text(total_amount, people: int, unit: int = 1, title: str = "",
                     attendees: Optional[list] = None, account: str = "") -> str:
     """카톡에 그대로 붙여넣을 수 있는 정산 문구."""
     s = settle(total_amount, people, unit)
-    lines = ["🧾 SJ Active 회비 정산"]
+    lines = ["🧾 RunDay 정산"]
     if title.strip():
         lines.append(f"· 모임: {title.strip()}")
     lines.append(f"· 총 금액: {s['total']:,}원")

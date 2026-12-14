@@ -38,9 +38,21 @@ def add_run(user, km=5.0, date=None, h=0, m=30, s=0, course="수원천", time="1
 
 
 def test_signup_invite_code_and_auth(fresh_db):
-    ok, _ = db.create_user("hyomin", "pw123456", "효민", "신호처리팀",
+    # v3.0.0 RunDay: 초대코드 없이 바로 가입(오픈 가입)된다
+    assert db.invite_required() is False
+    ok, _ = db.create_user("openuser", "pw123456", "오픈러너", "수원 러너",
+                           SECURITY_QUESTIONS[0], "수원", "")
+    assert ok, "오픈 가입에서는 초대코드 없이 가입돼야 한다"
+    # 관리자가 비공개 모드로 바꾸면 그때부터 초대코드가 필요하다
+    db.set_invite_required(True)
+    assert db.invite_required() is True
+    ok, _ = db.create_user("closeduser", "pw123456", "비공개러너", "수원 러너",
                            SECURITY_QUESTIONS[0], "수원", "WRONG")
-    assert not ok, "잘못된 초대코드는 가입 실패해야 한다"
+    assert not ok, "비공개 모드에서 잘못된 초대코드는 가입 실패해야 한다"
+    ok, msg = db.create_user("closeduser", "pw123456", "비공개러너", "수원 러너",
+                             SECURITY_QUESTIONS[0], "수원", db.invite_code())
+    assert ok, msg
+    db.set_invite_required(False)
     user = make_user()
     assert user["nickname"] == "효민" and user["department"] == "신호처리팀"
     assert db.authenticate("hyomin", "pw123456") is not None
@@ -60,11 +72,11 @@ def test_signup_invite_code_and_auth(fresh_db):
 
 
 def test_admin_requires_invite_code_but_gets_admin_role():
-    # 누구나 'admin' 아이디를 선점하지 못하도록 관리자도 초대코드는 필요하다
-    ok, _ = db.create_user("admin", "adminpw1", "운영자", "기타", SECURITY_QUESTIONS[0], "답", "")
+    # 오픈 가입이어도 'admin' 아이디는 아무나 선점하지 못한다(초대코드 필요)
+    ok, _ = db.create_user("admin", "adminpw1", "운영자", "개인 러너", SECURITY_QUESTIONS[0], "답", "")
     assert not ok
-    ok, msg = db.create_user("admin", "adminpw1", "운영자", "기타",
-                             SECURITY_QUESTIONS[0], "답", "SJACTIVE")
+    ok, msg = db.create_user("admin", "adminpw1", "운영자", "개인 러너",
+                             SECURITY_QUESTIONS[0], "답", db.invite_code())
     assert ok, msg
     assert db.is_admin("admin")
     assert not db.is_admin("hyomin")

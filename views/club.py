@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""동호회 킬러 기능: 합산 챌린지 · 이번 달 개인 레이스 · 1:1 라이벌 · 뱃지 도감 · 코스 추천 · N빵 정산기."""
+"""클럽 하우스: 합산 챌린지 · 오픈 레이스 · 1:1 라이벌 · 뱃지 도감 · 코스 추천 · N빵 정산기."""
 import datetime as dt
 
 import streamlit as st
@@ -8,6 +8,7 @@ from utils import db, logic, ui
 from utils.constants import (
     BADGE_BY_ID,
     BADGE_CATEGORIES,
+    CHALLENGE_TYPES,
     COURSES,
     course_map_url,
 )
@@ -20,7 +21,7 @@ def _challenge_tab(user: dict):
     cp = summary["challenge_progress"]
     target = summary["challenge"]["target_km"]
     month = summary["challenge"]["month"]
-    ui.md(ui.section("🏁 동호회 합산 챌린지",
+    ui.md(ui.section("🏁 전체 합산 챌린지",
                            f'{logic.month_label(month)} · 목표 {logic.fmt_km(target)}km',
                            right=f'<span class="sj-chip {"volt" if cp["done"] else "gold"}">{cp["pct"]:.1f}%</span>'))
     ui.md(ui.progress(cp["ratio"], f'{logic.fmt_km(cp["total"])}km 달성', f'{logic.fmt_km(cp["remaining"])}km 남음'))
@@ -58,6 +59,94 @@ def _challenge_tab(user: dict):
                     flash(f"이번 달 목표를 {logic.fmt_km(new_target)}km로 설정했어요.")
                     st.rerun()
 
+
+# ---------------------------------------------------------------- 오픈 레이스 / 챌린지
+def _race_tab(user: dict):
+    ui.md(ui.section("🏁 오픈 레이스", "누구나 방을 만들고 참가하는 오픈 챌린지",
+                     right='<span class="sj-chip coral">LIVE 순위</span>'))
+    st.caption("주간·월간 거리 대결, 5K/10K 기록 대결, 코스 타임어택까지 — 참가하면 기록이 자동으로 집계돼요.")
+
+    with st.expander("➕ 새 오픈 레이스 열기", expanded=False):
+        type_labels = {f'{t["emoji"]} {t["label"]} · {t["desc"]}': t["key"] for t in CHALLENGE_TYPES}
+        course_names = [c["name"] for c in COURSES] + [
+            c.get("name") for c in db.list_courses(public_only=True, limit=30) if c.get("name")]
+        with st.form("open_race_form"):
+            title = st.text_input("방 이름 (선택)", placeholder="예: 12월 셋째 주 30km 클럽")
+            type_label = st.selectbox("종류", list(type_labels.keys()), key="ch_type")
+            type_key = type_labels[type_label]
+            c1, c2 = st.columns(2)
+            today = logic.now_kst().date()
+            with c1:
+                starts = st.date_input("시작일", value=today, key="ch_start")
+            with c2:
+                ends = st.date_input("종료일", value=today + dt.timedelta(days=13), key="ch_end")
+            course_pick = ""
+            if type_key == "course_time":
+                course_pick = st.selectbox("코스", sorted(set(course_names)), key="ch_course")
+            if st.form_submit_button("🏁 오픈 레이스 만들기", type="primary", use_container_width=True):
+                with st.spinner("오픈 레이스를 열고 있어요..."):
+                    ok, msg, _cid = db.create_challenge(
+                        user, title, type_key, starts=starts.strftime("%Y-%m-%d"),
+                        ends=ends.strftime("%Y-%m-%d"), course_name=course_pick)
+                flash(msg, "success" if ok else "error")
+                if ok:
+                    st.rerun()
+
+    filter_opt = st.radio("보기", ["진행·예정", "참가 중", "전체"], horizontal=True, key="ch_filter",
+                          label_visibility="collapsed")
+    include_closed = filter_opt == "전체"
+    challenges = db.list_challenges(include_closed=include_closed, limit=40,
+                                    user_id=user["id"] if filter_opt == "참가 중" else "")
+    if filter_opt == "진행·예정":
+        challenges = [c for c in challenges if db.challenge_state(c)["state"] in ("live", "upcoming")]
+    if not challenges:
+        ui.md(ui.empty("🏁", "아직 열린 레이스가 없어요. 첫 방을 만들어 보세요!"))
+        return
+
+    for ch in challenges:
+        cid = str(ch["_id"])
+        state = db.challenge_state(ch)
+        joined = user["id"] in (ch.get("participants") or [])
+        rows = db.challenge_leaderboard(ch)
+        ui.md(ui.challenge_card(ch, state, joined=joined, rows=rows, is_owner=ch.get("creator_id") == user["id"]))
+        my_rank = next((r for r in rows if r["user_id"] == user["id"]), None)
+        if my_rank:
+            st.caption(f'내 순위 {my_rank["rank"]}위 · {my_rank["label"]}')
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            if joined:
+                if st.button("나가기", key=f"ch_leave_{cid}", use_container_width=True):
+                    ok, msg = db.leave_challenge(cid, user)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+            else:
+                if st.button("참가하기", key=f"ch_join_{cid}", type="primary", use_container_width=True):
+                    ok, msg = db.join_challenge(cid, user)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+        with c2:
+            if st.button(f"순위 전체 {len(rows)}명", key=f"ch_rows_{cid}", use_container_width=True):
+                current = st.session_state.get("open_ch_rank")
+                st.session_state["open_ch_rank"] = None if current == cid else cid
+                st.rerun()
+        with c3:
+            if ch.get("creator_id") == user["id"] or user.get("is_admin"):
+                if st.button("마감", key=f"ch_close_{cid}", use_container_width=True):
+                    ok, msg = db.close_challenge(cid, user)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+            else:
+                st.button("보는 중", key=f"ch_idle_{cid}", use_container_width=True, disabled=True)
+        if st.session_state.get("open_ch_rank") == cid:
+            all_rows = db.challenge_leaderboard(ch, limit=100)
+            body = "".join(
+                f'<div class="sj-li" style="margin-bottom:5px"><span class="sj-rank">{r["rank"]}</span>'
+                f'<div style="flex:1;min-width:0"><div class="t">{ui.esc(r["nickname"])}</div>'
+                f'<div class="m">{ui.esc(r.get("department",""))} · {r["runs"]}회</div></div>'
+                f'<div style="font-weight:900">{ui.esc(r["label"])}</div></div>'
+                for r in all_rows)
+            ui.md(f'<div class="sj-list">{body}</div>' if all_rows else ui.empty("📋", "아직 순위가 없어요."))
+        st.write("")
 
 # ---------------------------------------------------------------- 라이벌
 def _rival_tab(user: dict):
@@ -242,15 +331,18 @@ def render(user: dict):
     pending_count = len(db.pending_rival_requests(user["id"])) if feats.get("rival", True) else 0
     alert = (f'<span class="sj-chip coral sj-alert">🔔 라이벌 신청 {pending_count}건</span> '
              if pending_count else "")
-    ui.md(ui.hero("CLUB MODE", "클럽 하우스", "챌린지 · 라이벌 · 뱃지 · 코스 · 정산까지 한곳에서",
+    ui.md(ui.hero("CLUB MODE", "클럽 하우스", "오픈 레이스 · 라이벌 · 뱃지 · 코스 · 정산까지 한곳에서",
                         right=f'{alert}<span class="sj-chip volt">Lv.{prog["level"]}</span>'))
-    sections = [("🏁 챌린지", _challenge_tab)]
+    sections = [("📈 챌린지", _challenge_tab), ("🏁 오픈 레이스", _race_tab)]
     if feats.get("rival", True):
         sections.append(("⚔️ 라이벌", _rival_tab))
     sections += [("🎖️ 뱃지", lambda u: _badge_tab(u, prog)), ("🗺️ 코스", _course_tab), ("🧾 정산기", _settle_tab)]
-    if st.session_state.pop("club_section", None) == "rival":
+    _section_jump = st.session_state.pop("club_section", None)
+    if _section_jump == "rival":
         # 상단 알림·홈에서 "수락하러 가기"로 들어오면 라이벌 탭이 먼저 열리게 한다
         sections.sort(key=lambda s: 0 if s[0].endswith("라이벌") else 1)
+    elif _section_jump == "race":
+        sections.sort(key=lambda s: 0 if s[0].endswith("오픈 레이스") else 1)
     tabs = st.tabs([label for label, _fn in sections])
     for tab, (_label, fn) in zip(tabs, sections):
         with tab:

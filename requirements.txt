@@ -3,3 +3,4 @@ extra-streamlit-components==0.1.81
 pymongo>=4.6
 dnspython>=2.5
 Pillow>=10.0
+folium>=0.14,<2

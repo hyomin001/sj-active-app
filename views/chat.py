@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""동호회 톡방: 전체톡 / 번개모집톡 (카톡 스타일 말풍선 + 자동 새로고침)."""
+"""러너 톡방: 전체톡 / 번개모집톡 (카톡 스타일 말풍선 + 자동 새로고침)."""
 import streamlit as st
 
 from utils import db, logic, ui
@@ -101,7 +101,7 @@ def _room(room: str, user: dict):
 
 
 def render(user: dict):
-    ui.md(ui.hero("CLUB CHAT", "동호회 톡방", "전체톡에서 수다, 번개모집톡에서 러닝 약속 잡기",
+    ui.md(ui.hero("CLUB CHAT", "러너 톡방", "전체톡에서 수다, 번개모집톡에서 러닝 약속 잡기",
                         right=f'<span class="sj-chip volt">🟢 {db.active_user_count()}명 접속 중</span>'))
     t1, t2 = st.tabs(["💬 전체톡", "⚡ 번개모집톡"])
     with t1:

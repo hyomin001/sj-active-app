@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SJ Active 공용 UI: 테마 CSS와 재사용 HTML 조각.
+"""RunDay 공용 UI: 테마 CSS와 재사용 HTML 조각.
 
 화면 코드(app.py, views/*.py)는 ui.md(ui.xxx(...))로 쓴다(들여쓰기 때문에 HTML이 코드블록으로 깨지지 않게).
 사용자 입력이 들어가는 곳은 반드시 html.escape를 거친다.
@@ -484,8 +484,8 @@ def appbar(user: dict, level: dict, unread: int = 0, rival_pending: int = 0) -> 
   <div class="sj-brand">
     <span class="sj-dot"></span>
     <div>
-      <div class="sj-logo">SJ ACTIVE</div>
-      <div class="sj-sub">삼지전자 러닝 & 운동 동호회</div>
+      <div class="sj-logo">RUNDAY</div>
+      <div class="sj-sub">누구나 함께 뛰는 오픈 러닝</div>
     </div>
   </div>
   <div class="sj-userchip">
@@ -553,7 +553,7 @@ def level_bar(info: dict, show_exp: bool = True) -> str:
 </div>
 <div class="sj-bar"><i style="width:{info.get('progress',0)*100:.1f}%"></i></div>
 <div class="sj-row" style="margin-top:6px">
-  <span class="sj-muted" style="font-size:11px">{'최고 레벨 달성! 동호회의 전설 👑' if info.get('is_max') else '다음 레벨까지 ' + str(max(0, info.get('exp_needed',0)-info.get('exp_in_level',0))) + ' EXP'}</span>
+  <span class="sj-muted" style="font-size:11px">{'최고 레벨 달성! RunDay의 전설 👑' if info.get('is_max') else '다음 레벨까지 ' + str(max(0, info.get('exp_needed',0)-info.get('exp_in_level',0))) + ' EXP'}</span>
   <span class="sj-muted" style="font-size:11px">총 {info.get('total_exp',0):,} EXP · {info.get('points',0):,} P</span>
 </div>
 """
@@ -628,21 +628,30 @@ def dday_ticker(items: list, seconds_per_item: float = 3.4) -> str:
 
 
 def help_guide() -> str:
-    """처음 온 동호회원용 도움말(모달 대신 상단에 펼쳐지는 패널)."""
+    """처음 온 러너용 도움말(모달 대신 상단에 펼쳐지는 패널)."""
     steps = [
-        ("①", "🏃 오늘 러닝 기록 올리기",
+        ("①", "🤖 기록하면 AI 코치가 바로 피드백",
+         "기록을 저장하면 [🤖 AI 코치]가 훈련 유형·과훈련 위험(급성:만성 부하)·다음 러닝 처방을 3줄로 알려줘요. "
+         "D-day 대회를 정하면 남은 주차에 맞춘 주차별 로드맵까지 자동으로 만들어 드려요."),
+        ("②", "🗺️ GPX 올리면 지도에 내 코스가",
+         "가민·삼성헬스·스트라바에서 받은 .gpx를 [🏃 러닝] → [➕ 기록]에 올리면 거리·시간·고도가 자동으로 채워지고, "
+         "[공개 공유]를 켜면 다른 러너들이 코스 지도에서 내 경로를 보고 '이 코스 도전하기'로 따라 뛸 수 있어요."),
+        ("③", "🏁 오픈 레이스 · ⚡ 피드",
+         "[⚔️ 클럽] → [🏁 오픈 레이스]에서 누구나 방을 만들고 주간 거리·5K/10K 기록·코스 타임어택으로 겨뤄요. "
+         "[🏃 러닝] → [⚡ 피드]에서 다른 러너 기록에 🔥응원과 댓글을 남길 수 있어요."),
+        ("④", "🏃 오늘 러닝 기록 올리기",
          "맨 아래 [🏃 러닝] → [➕ 기록]에서 거리와 시간만 넣으면 페이스는 자동 계산! "
          "기록할 때마다 EXP·포인트가 쌓이고 하루 한 번 [📅 출석 체크]도 챙기면 좋아요. 레벨은 Lv.1~100, 뱃지는 52종이에요."),
-        ("②", "🎰 미션 가챠 & ⚔️ 1:1 라이벌",
+        ("⑤", "🎰 미션 가챠 & ⚔️ 1:1 라이벌",
          "홈에서 [🎰 오늘의 미션 뽑기]를 누르면 하루 한 번 랜덤 미션(+60 EXP). "
-         "[⚔️ 클럽] → 라이벌에서 동료를 지목하면 이번 주(월~일) 누적 거리와 최고 페이스로 1:1 승부를 해요."),
-        ("③", "📅 정기런·번개 & 🏁 대회 일정",
+         "[⚔️ 클럽] → 라이벌에서 러너를 지목하면 이번 주(월~일) 누적 거리와 최고 페이스로 1:1 승부를 해요."),
+        ("⑥", "📅 정기런·번개 & 🏁 대회 일정",
          "[📅 일정]에서 날짜·코스·뒤풀이를 한 번에 투표하고, [🏁 대회]에서 마라톤을 등록한 뒤 '나도 참가'를 눌러 보세요. "
          "등록된 대회는 화면 맨 위에 D-3 처럼 자동으로 떠요."),
-        ("④", "💬 톡방 & 🎋 광장 & 📸 갤러리",
+        ("⑦", "💬 톡방 & 🎋 광장 & 📸 갤러리",
          "[💬 톡방]은 실시간 대화, [🎋 광장]의 대나무숲은 익명 게시판, 칭찬 쪽지는 비밀 쪽지예요. "
          "[📸 갤러리]에는 정모·번개 사진을 올려 함께한 순간을 남겨요."),
-        ("⑤", "🃏 나의 러닝 카드",
+        ("⑧", "🃏 나의 러닝 카드",
          "[🏃 러닝] → [🃏 러닝 카드]에서 기록 한 건을 골라 <b>나의 러닝 카드</b>를 만들 수 있어요. "
          "거리·시간·페이스·칼로리·레벨이 한 장에 담기고, 페이스에 따라 테마가 자동으로 바뀌어요 "
          "— 3분대 이하 엘리트 · 4분대 패스트 · 5분대 템포 · 6분대 리커버리 · 7분대 이상 힐링. "
@@ -655,8 +664,8 @@ def help_guide() -> str:
     return f"""
 <div class="sj-help">
   <div class="sj-row"><span class="sj-chip volt">❓ 도움말</span><span class="sj-muted" style="font-size:11.5px">1분이면 충분해요</span></div>
-  <div class="sj-h2" style="margin:10px 0 2px">SJ Active, 이렇게 쓰면 돼요</div>
-  <div class="sj-muted" style="font-size:12px">처음 온 동료도 오늘 바로 러닝 기록을 남길 수 있어요.</div>
+  <div class="sj-h2" style="margin:10px 0 2px">RunDay, 이렇게 쓰면 돼요</div>
+  <div class="sj-muted" style="font-size:12px">처음 온 러너도 오늘 바로 기록을 남기고 AI 코치에게 피드백을 받을 수 있어요.</div>
   {body}
   <div class="sj-help-tip">💡 팁 · 기록은 하루 여러 번 올려도 되고, 사진·톡방·댓글에도 EXP가 붙어요. 화면이 잠깐 멈춘 것처럼 보일 땐 "불러오는 중이에요..." 표시가 뜨니 기다리면 돼요. 막히면 운영진(관리자)에게 물어보세요.</div>
 </div>"""
@@ -947,3 +956,242 @@ def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
         )
         lanes.append(lane)
     return f'<div class="sj-race">{"".join(lanes)}</div>'
+
+
+# ============================================================
+# RunDay v3.0.0 — 피드 · 코스 · AI 코치 · 오픈 레이스 카드
+# ============================================================
+def _chip(text: str, cls: str = "") -> str:
+    return f'<span class="sj-chip {cls}">{text}</span>'
+
+
+def run_feed_card(run: dict, cheer_count: int = 0, comment_count: int = 0, cheered: bool = False,
+                  is_me: bool = False, type_info: dict = None, has_route: bool = False) -> str:
+    """러닝 피드 카드 한 장."""
+    run = run or {}
+    km = logic.fmt_km(run.get("distance_km"))
+    pace = logic.fmt_pace(run.get("pace_sec"))
+    dur = logic.fmt_duration(run.get("duration_sec") or 0)
+    type_chip = ""
+    if type_info:
+        type_chip = f'<span class="sj-chip" style="margin-left:4px">{type_info.get("emoji","")} {esc(type_info.get("label",""))}</span>'
+    area = esc(run.get("area") or run.get("department") or "")
+    course = esc(run.get("course") or "자유 코스")
+    memo = esc(run.get("memo") or "")
+    elev = run.get("elevation_gain") or 0
+    badges = []
+    if has_route:
+        badges.append(_chip("🗺️ 지도 공개", "cyan"))
+    if run.get("public"):
+        badges.append(_chip("🌍 전체 공개"))
+    if elev:
+        badges.append(_chip(f"⛰ +{int(elev)}m"))
+    memo_html = f'<div style="font-size:12.5px;color:#C9D3CD;margin-top:7px">{memo}</div>' if memo else ""
+    me_chip = _chip("내 기록", "volt") if is_me else ""
+    heart = "🔥" if cheered else "🤍"
+    return f"""
+<div class="sj-card">
+  <div class="sj-row" style="align-items:flex-start">
+    <div style="display:flex;gap:9px;align-items:center;min-width:0">
+      {avatar(run.get('nickname', '러너'))}
+      <div style="min-width:0">
+        <div style="font-weight:900;font-size:13.5px">{esc(run.get('nickname','러너'))} {me_chip}{type_chip}</div>
+        <div class="sj-muted" style="font-size:11px">{esc(str(run.get('date',''))[5:])} · {area} · {course}</div>
+      </div>
+    </div>
+    <div style="text-align:right;flex:0 0 auto">
+      <div style="font-weight:900;font-size:19px;letter-spacing:-.4px">{km}<span style="font-size:11px">km</span></div>
+      <div class="sj-muted" style="font-size:11px">{pace}/km · {dur}</div>
+    </div>
+  </div>
+  {memo_html}
+  <div class="sj-row" style="margin-top:9px">
+    <div style="display:flex;gap:5px;flex-wrap:wrap">{''.join(badges)}</div>
+    <div style="display:flex;gap:6px;font-size:11.5px;color:#9FB0A5">
+      <span>{heart} {int(cheer_count)}</span><span>💬 {int(comment_count)}</span>
+    </div>
+  </div>
+</div>
+"""
+
+
+def course_card(course: dict, liked: bool = False, is_me: bool = False) -> str:
+    """코스 지도 피드 카드."""
+    course = course or {}
+    likes = len(course.get("likes") or [])
+    elev = course.get("elevation_gain") or 0
+    chips = [_chip(f"📍 {esc(course.get('area') or '지역 미정')}")]
+    if course.get("has_route"):
+        chips.append(_chip("🗺️ GPX 경로", "cyan"))
+    if elev:
+        chips.append(_chip(f"⛰ +{int(elev)}m"))
+    if is_me:
+        chips.append(_chip("내 코스", "volt"))
+    desc = esc(course.get("description") or "")
+    start = esc(course.get("start_note") or "")
+    return f"""
+<div class="sj-card">
+  <div class="sj-row">
+    <div style="font-weight:900;font-size:15px">{esc(course.get('name','코스'))}</div>
+    <div style="text-align:right"><span style="font-weight:900;font-size:17px">{logic.fmt_km(course.get('distance_km'))}</span><span style="font-size:11px">km</span></div>
+  </div>
+  <div class="sj-muted" style="font-size:11.5px;margin-top:2px">{esc(course.get('nickname',''))} · {str(course.get('created_at',''))[:10]}</div>
+  {'<div style="font-size:12.5px;color:#C9D3CD;margin-top:7px">' + desc + '</div>' if desc else ''}
+  {'<div class="sj-muted" style="font-size:11.5px;margin-top:4px">🚩 ' + start + '</div>' if start else ''}
+  <div class="sj-row" style="margin-top:9px">
+    <div style="display:flex;gap:5px;flex-wrap:wrap">{''.join(chips)}</div>
+    <div style="font-size:11.5px;color:#9FB0A5">{'🔥' if liked else '🤍'} {likes}</div>
+  </div>
+</div>
+"""
+
+
+def coach_feedback_card(feedback: dict) -> str:
+    """기록 등록 직후 AI 코치 피드백 카드."""
+    fb = feedback or {}
+    kind = fb.get("type") or {}
+    status = fb.get("status") or {}
+    nxt = fb.get("next") or {}
+    lines = "".join(f'<div style="font-size:12.5px;color:#DDE6E0;margin-top:5px">· {esc(line)}</div>'
+                    for line in fb.get("lines") or [])
+    return f"""
+<div class="sj-card" style="border-color:rgba(56,225,255,.35);background:linear-gradient(135deg,rgba(56,225,255,.10),rgba(19,26,30,.96))">
+  <div class="sj-row">
+    <div style="font-weight:900;font-size:14px">🤖 AI 코치 피드백</div>
+    <div style="display:flex;gap:5px">
+      {_chip(f"{kind.get('emoji','')} {esc(kind.get('label',''))}", "cyan")}
+      {_chip(f"{status.get('emoji','')} {esc(status.get('label',''))}") if status else ''}
+    </div>
+  </div>
+  {lines}
+  <div class="sj-divider"></div>
+  <div class="sj-row">
+    <div>
+      <div class="sj-muted" style="font-size:10.5px">다음 스텝</div>
+      <div style="font-weight:900;font-size:14px;margin-top:2px">{esc(nxt.get('title',''))}</div>
+      <div class="sj-muted" style="font-size:11.5px">목표 페이스 {esc(nxt.get('pace','-'))} · 휴식 {esc(nxt.get('rest','-'))}</div>
+    </div>
+    <span class="sj-chip volt">NEXT</span>
+  </div>
+  <div class="sj-muted" style="font-size:11.5px;margin-top:6px">{esc(nxt.get('why',''))}</div>
+</div>
+"""
+
+
+def condition_card(condition: dict) -> str:
+    """주간 컨디션 점수 카드."""
+    cond = condition or {}
+    score = int(cond.get("score") or 0)
+    color = cond.get("color") or "#B6FF3B"
+    load = cond.get("load") or {}
+    status = cond.get("status") or {}
+    return f"""
+<div class="sj-card">
+  <div class="sj-row">
+    <div>
+      <div class="sj-muted" style="font-size:11px">이번 주 컨디션</div>
+      <div style="font-weight:900;font-size:28px;letter-spacing:-1px;color:{color}">{score}<span style="font-size:12px;color:#8A99A0">/100</span></div>
+      <div class="sj-muted" style="font-size:11.5px">{cond.get('emoji','')} {esc(cond.get('label',''))} · 7일 {logic.fmt_km(load.get('km7'))}km / 28일 {logic.fmt_km(load.get('km28'))}km</div>
+    </div>
+    <div style="text-align:right">
+      <span class="sj-chip" style="border-color:{color}66;color:{color}">{status.get('emoji','')} {esc(status.get('label',''))}</span>
+      <div class="sj-muted" style="font-size:11px;margin-top:6px">부하 비율 {load.get('acwr') if load.get('acwr') is not None else '-'}</div>
+    </div>
+  </div>
+  <div style="margin-top:10px">{progress(score / 100.0, "", f"{score}%", "")}</div>
+</div>
+"""
+
+
+def prediction_grid(predictions: dict) -> str:
+    """Riegel 예상 완주 기록 4칸."""
+    cells = []
+    for key in ("5k", "10k", "half", "full"):
+        item = (predictions or {}).get(key) or {}
+        value = item.get("time_label") or "-"
+        sub = f"{item.get('pace')}" if item.get("pace") else "기록 더 필요"
+        cells.append(f'<div class="sj-stat"><div class="k">{esc(item.get("label", key))}</div>'
+                     f'<div class="v" style="font-size:17px">{esc(value)}</div>'
+                     f'<div class="s">{esc(sub)}</div></div>')
+    return f'<div class="sj-grid sj-g4">{"".join(cells)}</div>'
+
+
+def roadmap_block(roadmap: dict) -> str:
+    """주차별 훈련 로드맵."""
+    road = roadmap or {}
+    if not road.get("ok"):
+        return empty("🎯", road.get("reason") or "목표 대회를 정하면 주차별 로드맵을 만들어 드려요.")
+    goal = road.get("goal") or {}
+    current = road.get("current") or {}
+    phases = "".join(_chip(f"{p['emoji']} {p['label']} {p['weeks']}주",
+                           "volt" if p["phase"] == current.get("phase") else "")
+                     for p in road.get("phases") or [])
+    rows = []
+    for week in road.get("weeks") or []:
+        is_now = week.get("week") == current.get("week")
+        bg = "background:rgba(182,255,59,.10);border-color:rgba(182,255,59,.45)" if is_now else ""
+        rows.append(
+            f'<div style="display:flex;gap:8px;align-items:center;padding:7px 9px;border-radius:12px;'
+            f'border:1px solid rgba(255,255,255,.07);margin-bottom:5px;{bg}">'
+            f'<span style="width:34px;font-size:10.5px;color:#8A99A0">{week["start"][5:]}</span>'
+            f'<span style="width:58px;font-size:11px;font-weight:800;color:{week["color"]}">{week["emoji"]} {week["phase_label"]}</span>'
+            f'<span style="flex:1;font-size:11.5px;color:#DDE6E0">{esc(week["key"])}</span>'
+            f'<span style="font-size:11px;font-weight:800;width:52px;text-align:right">{logic.fmt_km(week["km"])}km</span>'
+            f'</div>')
+    return f"""
+<div class="sj-card">
+  <div class="sj-row">
+    <div>
+      <div style="font-weight:900;font-size:15px">🎯 {esc(goal.get('name',''))}</div>
+      <div class="sj-muted" style="font-size:11.5px">{esc(goal.get('label',''))} · {goal.get('date','')} · {road.get('weeks_total')}주 로드맵</div>
+    </div>
+    <span class="sj-chip coral">D-{road.get('days_left')}</span>
+  </div>
+  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:9px">{phases}</div>
+  <div class="sj-divider"></div>
+  <div class="sj-muted" style="font-size:11px;margin-bottom:6px">주차별 계획 (이번 주 {current.get('week','-')}주차)</div>
+  {''.join(rows)}
+</div>
+"""
+
+
+def challenge_card(ch: dict, state: dict, joined: bool = False, rows: list = None,
+                   is_owner: bool = False) -> str:
+    """오픈 레이스/챌린지 카드 + 순위표."""
+    ch = ch or {}
+    state = state or {}
+    rows = rows or []
+    head = []
+    for row in rows[:5]:
+        medal = {1: "🥇", 2: "🥈", 3: "🥉"}.get(row.get("rank"), f"{row.get('rank')}위")
+        head.append(
+            f'<div style="display:flex;align-items:center;gap:8px;padding:5px 0;border-bottom:1px solid rgba(255,255,255,.05)">'
+            f'<span style="width:30px;font-size:12px">{medal}</span>'
+            f'<span style="flex:1;font-size:12.5px;font-weight:800">{esc(row.get("nickname",""))}'
+            f'<span class="sj-muted" style="font-weight:500;font-size:10.5px"> {esc(row.get("department",""))}</span></span>'
+            f'<span style="font-size:12.5px;font-weight:900">{esc(row.get("label",""))}</span>'
+            f'<span class="sj-muted" style="font-size:10px;width:34px;text-align:right">{esc(row.get("sub",""))}</span>'
+            f'</div>')
+    empty_note = ('<div class="sj-muted" style="font-size:11.5px">아직 기록이 없어요. 첫 기록이 순위표에 올라갑니다.</div>'
+                  if not head else "")
+    chips = [_chip(f"{ch.get('emoji','')} {esc(ch.get('label',''))}", "cyan"),
+             _chip(esc(state.get("label", "")), "volt" if state.get("state") == "live" else ""),
+             _chip(f"👥 {len(ch.get('participants') or [])}명"),
+             _chip("내가 만든 방", "gold") if is_owner else "",
+             _chip("참가 중", "volt") if joined else ""]
+    period = f"{str(ch.get('starts',''))[5:]} ~ {str(ch.get('ends',''))[5:]}"
+    course_line = ""
+    if ch.get("course_name"):
+        course_line = f'<div class="sj-muted" style="font-size:11.5px;margin-top:4px">🗺️ 코스 · {esc(ch.get("course_name"))}</div>'
+    return f"""
+<div class="sj-card">
+  <div class="sj-row">
+    <div style="font-weight:900;font-size:15px">{esc(ch.get('title',''))}</div>
+    <span class="sj-chip {'coral' if state.get('state')=='live' else ''}">{esc(period)}</span>
+  </div>
+  <div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:7px">{''.join(c for c in chips if c)}</div>
+  {course_line}
+  <div class="sj-divider"></div>
+  {''.join(head)}{empty_note}
+</div>
+"""

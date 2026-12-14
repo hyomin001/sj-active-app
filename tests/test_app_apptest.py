@@ -14,7 +14,7 @@ import pytest
 import streamlit as st
 from PIL import Image
 
-from utils import db
+from utils import db, logic
 from utils.constants import SECURITY_QUESTIONS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -58,15 +58,18 @@ def seeded():
     assert db.add_bamboo(admin, "첫 줄입니다\n\n  들여쓰기한 둘째 줄")[0]
     assert db.send_praise(mate, admin["id"], "오늘 러닝 멋졌어요!")[0]
 
+    # 날짜가 고정값이면 시간이 지나며 '다가오는 일정'에서 빠져 테스트가 깨진다 → 오늘 기준 상대 날짜
+    soon = logic.date_kst(3)
+    later = logic.date_kst(10)
     ok, _msg, _eid = db.create_event(
-        admin, "12월 정기런 & 뒤풀이", "정기모임", "2026-12-12", "19:00", "광교호수공원",
+        admin, "주말 정기런 & 뒤풀이", "정기모임", soon, "19:00", "광교호수공원",
         "평지 6.4km 후 카페 뒷풀이",
-        date_options=["2026-12-12", "2026-12-13"], course_options=["수원천 러닝코스"],
+        date_options=[soon, logic.date_kst(4)], course_options=["수원천 러닝코스"],
         afterparty_options=["치킨", "피자"], share_chat=False)
     assert ok
     ev = db.upcoming_events(limit=1)[0]
-    assert db.cast_vote(str(ev["_id"]), admin, {"date_options": ["2026-12-12"]}, "참석")[0]
-    assert db.create_event(admin, "12월 정기모임", "정기모임", "2026-12-20", "19:00", "",
+    assert db.cast_vote(str(ev["_id"]), admin, {"date_options": [soon]}, "참석")[0]
+    assert db.create_event(admin, "다음 정기모임", "정기모임", later, "19:00", "",
                            "", share_chat=False)[0]
 
     buf = io.BytesIO()

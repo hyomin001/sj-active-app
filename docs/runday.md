@@ -1,0 +1,70 @@
+# RunDay v3.0.0 — 기능 지도 · 배포 · 검증
+
+> `hyomin001/sj-active-app` · 배포 `https://sj-active.streamlit.app` · DB `sj_active` (MongoDB Atlas)
+> 2026-12-15: 삼지전자 전용 `SJ Active` → 누구나 쓰는 오픈 러닝 플랫폼 **RunDay**로 전면 업그레이드
+
+## 1. 보존 원칙 (기존 데이터·URL)
+
+| 항목 | 상태 |
+| --- | --- |
+| Streamlit 배포 URL | `https://sj-active.streamlit.app` **그대로** (Streamlit Cloud 앱은 저장소 `main` 브랜치를 계속 바라본다) |
+| 저장소 이름 | `sj-active-app` **그대로** (이름을 바꾸면 Streamlit Cloud 연결이 끊긴다) |
+| MongoDB DB 이름 | `sj_active` **그대로**, 컬렉션 이름도 변경 없음 (`users`, `runs`, `photos`, `marathons`, `race_records` …) |
+| 기존 회원 소속 | 옛 부서 값(신호처리팀·SW팀 등)을 그대로 저장·표시. 가입/프로필 UI만 지역/크루로 개편 |
+| 로그인 쿠키 | `sj_session` 이름 유지 → 기존 로그인 세션도 그대로 동작 |
+
+v3.0.0에서 **추가된 컬렉션만** 있다: `courses`(코스 공유), `challenges`(오픈 레이스), `run_cheers`(응원), `run_comments`(피드 댓글).
+`runs` 문서에 `route_points`·`elevation_gain`·`public`·`area`·`source`·`gpx_name` 필드가 **선택적으로** 추가된다(기존 기록은 필드가 없어도 그대로 동작).
+
+## 2. 새 화면
+
+| 화면 | 파일 | 내용 |
+| --- | --- | --- |
+| 🗺️ 코스 | `views/courses.py` | 코스 지도(공유 코스·공개 러닝 경로), 코스 카드 좋아요(🔥)·**이 코스 도전하기**, GPX/핀 코스 공유, 내 기록을 코스로 공유, 내 코스 삭제 |
+| 🤖 AI 코치 | `views/coach.py` | 주간 컨디션 점수, 오늘의 추천 훈련, 목표 대회 설정 → 주차별 로드맵, 이번 주 세션, Riegel 예상 기록, 최근 4주 주행량, 기록별 피드백 |
+| 🏃 러닝 (확장) | `views/runs.py` | GPX 업로드·지도 미리보기·공개 공유, 등록 직후 AI 피드백 카드, ⚡ 전체 러닝 피드(응원/댓글/경로 지도) |
+| 🏁 오픈 레이스 | `views/club.py` | 방 만들기(주간/월간 거리·5K/10K 기록·코스 타임어택), 참가/나가기/마감, 실시간 순위표 |
+| 홈 (확장) | `views/home.py` | AI 코치 요약 카드, 진행 중 오픈 레이스 카드 |
+| 일정/대회 (확장) | `views/events.py` | 대회 '나도 참가' 시 그 대회를 목표로 잡고 **AI 코치 로드맵을 즉시 표시** |
+| 관리자 (확장) | `views/admin.py` | 가입 방식(오픈/초대코드) 전환, 코스·AI 코치·피드 표시 ON/OFF |
+
+## 3. 핵심 모듈
+
+- `utils/gpx.py` — 표준 라이브러리(`xml.etree.ElementTree`)만 쓰는 GPX 파서.
+  거리(하버사인 누적)·소요 시간(time 태그)·획득 고도·출발 시각·트랙 이름을 계산하고, 좌표는 최대 600점으로 균등 샘플링(첫·끝 보존). `.gpx.gz` 자동 해제, 12MB 상한, 깨진 파일·포인트 2개 미만·300km 초과는 거부.
+- `utils/mapview.py` — `folium`(Leaflet, OpenStreetMap/Carto 타일 · API 키 불필요)으로 경로·출발/도착 핀을 그리고 `components.html`로 렌더.
+  `streamlit-folium` 위젯을 쓰지 않아 Streamlit 1.41과의 버전 충돌이 없고, 지도 여러 개를 한 화면에 놓아도 서로 간섭하지 않는다.
+- `utils/coach.py` — 외부 API 없는 룰 기반 코치 엔진.
+  - 훈련 유형: 회복주/이지런/템포런/인터벌/LSD (거리·페이스·직전 훈련 강도로 판정)
+  - 부하: ACWR = 7일 거리 ÷ (28일 거리 ÷ 4). 0.8~1.3 적정, 1.3~1.5 주의, 1.5 초과 위험. 기록이 6일 미만이면 판정 보류
+  - 처방: 위험 시 휴식, 급증 시 회복주, 빠른 훈련 다음은 이지런/회복주, 여유 구간이면 템포런
+  - 로드맵: 남은 주차를 기초→빌드업→피크→테이퍼링으로 분배(총 주차에 맞춰 자동 비율, 120일 초과는 받지 않음), 주간 km·롱런 km·핵심 세션 생성
+  - 예상 기록: Riegel `T2 = T1 × (D2/D1)^1.06`. 기준 기록은 목표 거리의 50% 이상을 달린 러닝만 사용(짧은 기록의 과대평가 방지), 하프 이상 기록이 없으면 풀 예상은 `-`로 비움
+  - 컨디션 점수 0~100 (주행량 35 + 빈도 25 + 부하 25 + 최근성 15)
+
+## 4. requirements 변경과 렌더 검증
+
+`requirements.txt`에 `folium>=0.14,<2` 한 줄 추가 (Streamlit 1.41.1 · Python 3.12 로컬 검증).
+`tests/test_mapview.py`가 실제 import·생성·`components.html` 호출을 monkeypatch로 검증하고, `tests/test_runday_ui.py`가 AppTest로 코스/코치/러닝 화면을 실제로 그린다.
+
+## 5. 테스트
+
+```
+python3 -m pytest -q
+270 passed
+```
+
+- 기존 205개 + 신규 65개. v3.0.0 스펙 변경에 맞춰 함께 고친 테스트:
+  `tests/test_departments.py`(지역/크루), `tests/test_db.py`(오픈 가입·관리자 아이디 보호), `tests/test_mobile_nav.py`(11탭),
+  `tests/test_marathon.py`(도움말 단계), `tests/test_logic.py`(등급명), `tests/test_hardening.py`(기능 토글 6종),
+  `tests/test_events_form.py`(코스명), `tests/test_app_apptest.py`(고정 날짜 → 상대 날짜로 시간 경과 오류 방지)
+- 신규: `tests/test_gpx.py`, `tests/test_coach.py`, `tests/test_mapview.py`, `tests/test_runday_open.py`, `tests/test_runday_ui.py`
+
+## 6. 배포 확인 체크리스트
+
+1. `git push origin main` → Streamlit Cloud가 자동 재배포(Reboot 없이도 새 커밋 반영)
+2. `https://sj-active.streamlit.app` 접속 → 로그인 화면에 `RUNDAY` 표시, `삼지전자` 문구 없음
+3. 회원가입 탭에 초대코드 입력칸이 없고 지역/크루 드롭다운이 보임
+4. 🤖 AI 코치 탭: 컨디션·예상 기록·로드맵 렌더
+5. 🗺️ 코스 탭: 지도(타일 로드)·코스 카드 렌더
+6. 기존 계정 로그인 → 기존 기록/사진/대회/명예전당 그대로 보임

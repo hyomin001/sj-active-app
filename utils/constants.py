@@ -1,18 +1,45 @@
 # -*- coding: utf-8 -*-
+# 2026-12-15: RunDay v3.0.0 — 누구나 쓰는 오픈 러닝 플랫폼으로 전환
+#   · 삼지전자 전용 부서 목록(DEPARTMENTS)은 기존 회원 표시 호환용으로만 남기고,
+#     가입·프로필은 지역/크루(REGIONS) 선택 + 자유 입력으로 바뀌었다.
 # 2026-12-06: 부서 목록을 삼지전자 그룹웨어 조직도(gw.samji.com) 실제 부서·팀으로 교체
 # 2026-12-04: 코스/뒤풀이 후보(동탄호수공원 7km·10km, 오산천 억새밭, 기숙사 1.3km 루프 / 고기·뼈해장국·소바) 추가
-"""SJ Active 전체에서 공유하는 상수 모음.
+"""RunDay 전체에서 공유하는 상수 모음.
 
 DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 그대로 import 가능).
 """
 
-APP_NAME = "SJ Active"
-APP_TAGLINE = "삼지전자 러닝 & 운동 동호회"
-APP_VERSION = "2.7.0"
-DEFAULT_INVITE_CODE = "SJACTIVE"
+APP_NAME = "RunDay"
+APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
+APP_VERSION = "3.0.0"
+DEFAULT_INVITE_CODE = "RUNDAY"
+# 초대코드는 기본으로 꺼 둔다(오픈 가입). 관리자가 설정에서 켜면 그때만 필요하다.
+INVITE_REQUIRED_DEFAULT = False
 DEFAULT_CHALLENGE_TARGET_KM = 300.0
 
-# ================= 부서 (삼지전자 실제 조직도) =================
+# ================= 지역 / 크루 (v3.0.0 기본 소속) =================
+# 누구나 고를 수 있는 지역·크루. 목록에 없으면 '직접 입력'으로 자유롭게 쓸 수 있다.
+REGIONS = [
+    "수원 러너", "서울 러너", "경기 러너", "인천 러너",
+    "부산 러너", "대구 러너", "대전 러너", "광주 러너",
+    "직장인 크루", "대학 크루", "동호회 크루", "가족 크루",
+    "개인 러너", "기타",
+]
+REGION_ICONS = {
+    "수원 러너": "🏯", "서울 러너": "🌆", "경기 러너": "🌳", "인천 러너": "⚓",
+    "부산 러너": "🌊", "대구 러너": "☀️", "대전 러너": "🚉", "광주 러너": "🎨",
+    "직장인 크루": "💼", "대학 크루": "🎓", "동호회 크루": "🤝", "가족 크루": "👨‍👩‍👧",
+    "개인 러너": "🎧", "기타": "🏃",
+}
+REGION_COLORS = {
+    "수원 러너": "#B6FF3B", "서울 러너": "#38E1FF", "경기 러너": "#2EE6A8", "인천 러너": "#4D9BFF",
+    "부산 러너": "#7DE0FF", "대구 러너": "#FFC65C", "대전 러너": "#C9A7FF", "광주 러너": "#FF8FB1",
+    "직장인 크루": "#FFB03A", "대학 크루": "#9AD0FF", "동호회 크루": "#A0E86B", "가족 크루": "#F2A7E1",
+    "개인 러너": "#FFD166", "기타": "#FF7A8A",
+}
+DEFAULT_REGION = "개인 러너"
+
+# ================= 부서 (v2.x 삼지전자 동호회 시절 목록 — 기존 회원 호환용) =================
 # 2026-12-06 그룹웨어(gw.samji.com) 조직도 기준(전체 156명). 회원이 자기 팀을 고르기 쉽도록
 # 팀 단위로 나열하고 맨 끝에 '기타'를 둔다. 조직도는 이렇다:
 #   · 임원실 → 고문실·감사실 (인원이 1명씩이라 '임원실'로 묶어 선택)
@@ -100,13 +127,18 @@ DEPT_COLORS = {
 
 
 def dept_icon(dept: str) -> str:
-    """부서 이모지(모르는 값은 기본 러닝 이모지)."""
-    return DEPT_ICONS.get(dept, "🏃")
+    """소속(지역·크루 또는 옛 부서) 이모지. 모르는 값은 기본 러닝 이모지."""
+    return REGION_ICONS.get(dept) or DEPT_ICONS.get(dept, "🏃")
 
 
 def dept_color(dept: str) -> str:
-    """부서 색(다크 배경 기준, 모르는 값은 기본 색)."""
-    return DEPT_COLORS.get(dept, "#FF7A8A")
+    """소속 색(다크 배경 기준). 모르는 값은 기본 색."""
+    return REGION_COLORS.get(dept) or DEPT_COLORS.get(dept, "#FF7A8A")
+
+
+def region_choices() -> list:
+    """가입·프로필에서 고를 수 있는 소속 목록(+ 직접 입력)."""
+    return REGIONS + ["직접 입력"]
 
 
 SECURITY_QUESTIONS = [
@@ -168,9 +200,9 @@ GRADES = [
     (10, 24, "5K 루키", "🐣", "5km가 슬슬 즐거워지는 단계"),
     (25, 44, "페이스 메이커", "⏱️", "페이스가 잡히기 시작했어요"),
     (45, 69, "하프 정복자", "🏅", "21.0975km도 두렵지 않아요"),
-    (70, 89, "4분대 마스터", "⚡", "동호회의 진짜 고수"),
+    (70, 89, "4분대 마스터", "⚡", "크루의 진짜 고수"),
     (90, 99, "삼지 레전드", "🔥", "랩에서도 소문난 러너"),
-    (100, 100, "SJ 그랜드마스터", "👑", "SJ Active의 정점"),
+    (100, 100, "런데이 그랜드마스터", "👑", "RunDay의 정점"),
 ]
 
 
@@ -261,7 +293,7 @@ BADGES = [
     # --- 소통 ---
     {"id": "photo_1", "name": "사진 한 장", "emoji": "📸", "cat": "소통", "desc": "갤러리에 사진 1장",
      "stat": "photo_count", "op": "gte", "value": 1},
-    {"id": "photo_10", "name": "동호회 기자", "emoji": "📷", "cat": "소통", "desc": "갤러리에 사진 10장",
+    {"id": "photo_10", "name": "러너 기자", "emoji": "📷", "cat": "소통", "desc": "갤러리에 사진 10장",
      "stat": "photo_count", "op": "gte", "value": 10},
     {"id": "praise_sent_5", "name": "칭찬 요정", "emoji": "🧚", "cat": "소통", "desc": "익명 칭찬 쪽지 5통 보내기",
      "stat": "praise_sent", "op": "gte", "value": 5},
@@ -309,7 +341,7 @@ BADGES = [
      "stat": "run_count", "op": "gte", "value": 1},
     {"id": "run_25", "name": "러닝 중독", "emoji": "🧲", "cat": "특별", "desc": "러닝 기록 25회",
      "stat": "run_count", "op": "gte", "value": 25},
-    {"id": "early_bird", "name": "얼리어답터", "emoji": "🐤", "cat": "특별", "desc": "SJ Active 첫 10명 가입",
+    {"id": "early_bird", "name": "얼리어답터", "emoji": "🐤", "cat": "특별", "desc": "RunDay 첫 10명 가입",
      "stat": "join_order", "op": "lte", "value": 10},
     {"id": "weekend_10", "name": "주말 전사", "emoji": "🗡️", "cat": "특별", "desc": "주말 러닝 10회",
      "stat": "weekend_runs", "op": "gte", "value": 10},
@@ -351,7 +383,7 @@ MISSIONS = [
      "emoji": "⌛", "verify": "run_min:30", "exp": 60, "point": 30},
     {"id": "hello", "title": "번개모집톡에 인사", "desc": "번개모집톡에 오늘 첫 메시지를 남기세요.",
      "emoji": "👋", "verify": "chat", "exp": 60, "point": 30},
-    {"id": "praise", "title": "익명 칭찬 한 통", "desc": "동료에게 칭찬 쪽지를 보내보세요.",
+    {"id": "praise", "title": "익명 칭찬 한 통", "desc": "러너에게 칭찬 쪽지를 보내보세요.",
      "emoji": "💌", "verify": "praise", "exp": 60, "point": 30},
     {"id": "photo", "title": "오늘의 한 장", "desc": "갤러리에 활동 사진을 1장 올리세요.",
      "emoji": "📸", "verify": "photo", "exp": 60, "point": 30},
@@ -377,11 +409,11 @@ MISSIONS = [
      "emoji": "📢", "verify": "manual", "exp": 60, "point": 30},
     {"id": "recruit", "title": "번개 모집 글 올리기", "desc": "이번 주 번개 러닝을 제안해보세요.",
      "emoji": "⚡", "verify": "manual", "exp": 60, "point": 30},
-    {"id": "like3", "title": "사진 3장에 좋아요", "desc": "동료 사진에 하트를 눌러주세요.",
+    {"id": "like3", "title": "사진 3장에 좋아요", "desc": "다른 러너 사진에 하트를 눌러주세요.",
      "emoji": "❤️", "verify": "manual", "exp": 60, "point": 30},
     {"id": "route", "title": "새 코스 도전", "desc": "추천 코스 중 한 곳을 골라 달려보세요.",
      "emoji": "🗺️", "verify": "manual", "exp": 60, "point": 30},
-    {"id": "invite", "title": "동료에게 앱 알려주기", "desc": "초대코드 SJACTIVE를 공유!",
+    {"id": "invite", "title": "러너 친구에게 RunDay 알려주기", "desc": "함께 뛸 친구에게 링크를 공유해보세요.",
      "emoji": "🤝", "verify": "manual", "exp": 60, "point": 30},
     {"id": "stamp", "title": "정산 문구 복사해보기", "desc": "N빵 정산기를 한 번 써보세요.",
      "emoji": "🧾", "verify": "manual", "exp": 60, "point": 30},
@@ -410,14 +442,14 @@ COURSES = [
      "map": "일월저수지"},
     {"id": "manseok", "name": "만석공원 코스", "area": "수원", "km": 3.2, "level": "쉬움",
      "start": "만석공원 입구", "tags": ["짧은코스", "초보", "가족"],
-     "desc": "3km 남짓 가볍게 돌기 좋은 공원 코스. 처음 시작하는 동료와 함께 뛰기 좋아요.",
+     "desc": "3km 남짓 가볍게 돌기 좋은 공원 코스. 처음 시작하는 러너와 함께 뛰기 좋아요.",
      "map": "만석공원"},
     {"id": "seoho", "name": "서호천 산책로", "area": "수원", "km": 4.5, "level": "쉬움",
      "start": "서호공원", "tags": ["평지", "야간조명", "조용함"],
      "desc": "서호천 물길을 따라 달리는 평지 코스. 저녁에 조용히 페이스 맞추기 좋습니다.",
      "map": "서호공원"},
     {"id": "osancheon", "name": "오산천 러닝코스", "area": "오산", "km": 5.0, "level": "쉬움",
-     "start": "삼지전자 정문", "tags": ["회사근처", "평지", "점심러닝"],
+     "start": "오산천 산책로 입구", "tags": ["회사근처", "평지", "점심러닝"],
      "desc": "회사에서 출발해 오산천을 따라 왕복 5km. 점심시간 러닝이나 퇴근 후 한 바퀴에 좋아요.",
      "map": "오산천 산책로"},
     {"id": "mulhyanggi", "name": "물향기수목원 둘레길", "area": "오산", "km": 4.0, "level": "보통",
@@ -428,13 +460,13 @@ COURSES = [
      "start": "독산성 입구", "tags": ["언덕", "근력", "경치"],
      "desc": "오르막이 제법 있는 6km. 인터벌·언덕 훈련으로 심폐를 확 끌어올릴 수 있어요.",
      "map": "독산성"},
-    {"id": "samil", "name": "삼지전자~오산천 왕복", "area": "오산", "km": 3.5, "level": "쉬움",
-     "start": "삼지전자 정문", "tags": ["점심러닝", "짧은코스", "회사"],
+    {"id": "samil", "name": "오산천 왕복 3.5km", "area": "오산", "km": 3.5, "level": "쉬움",
+     "start": "오산천 둔치 입구", "tags": ["점심러닝", "짧은코스", "직장인"],
      "desc": "점심시간 30분에 딱 맞는 3.5km 왕복 코스. 오후 업무 집중력이 올라갑니다.",
-     "map": "삼지전자"},
+     "map": "오산천 산책로"},
     {"id": "dongtan7", "name": "동탄호수공원 7km", "area": "동탄", "km": 7.0, "level": "보통",
      "start": "동탄호수공원 입구", "tags": ["호수뷰", "주말", "장거리"],
-     "desc": "호수를 크게 한 바퀴 도는 7km. 주말 오전에 동료들과 함께 달리기 좋은 코스입니다.",
+     "desc": "호수를 크게 한 바퀴 도는 7km. 주말 오전에 함께 달리기 좋은 코스입니다.",
      "map": "동탄호수공원"},
     {"id": "dongtan10", "name": "동탄호수공원 10km", "area": "동탄", "km": 10.0, "level": "보통",
      "start": "동탄호수공원 입구", "tags": ["호수뷰", "10km", "주말"],
@@ -444,10 +476,10 @@ COURSES = [
      "start": "오산천 억새밭 입구", "tags": ["억새", "가을", "평지"],
      "desc": "가을 억새밭을 따라 달리는 평지 코스. 사진 찍기 좋아 번개런 장소로 인기입니다.",
      "map": "오산천 억새밭"},
-    {"id": "dorm13", "name": "기숙사 1.3km 루프", "area": "오산", "km": 1.3, "level": "쉬움",
-     "start": "기숙사 정문", "tags": ["짧은코스", "기숙사", "초보"],
-     "desc": "기숙사 둘레를 도는 1.3km 루프. 퇴근 후 가볍게 한두 바퀴 돌기 좋습니다.",
-     "map": "삼지전자 기숙사"},
+    {"id": "dorm13", "name": "오산 시내 1.3km 루프", "area": "오산", "km": 1.3, "level": "쉬움",
+     "start": "오산역 광장", "tags": ["짧은코스", "도심", "초보"],
+     "desc": "도심 블록을 도는 1.3km 루프. 퇴근 후 가볍게 한두 바퀴 돌기 좋습니다.",
+     "map": "오산역"},
 ]
 
 
@@ -455,3 +487,27 @@ def course_map_url(name: str) -> str:
     """카카오맵 검색 링크(모바일에서 앱으로 열림)."""
     from urllib.parse import quote
     return "https://map.kakao.com/link/search/" + quote(name)
+
+
+# ================= 오픈 레이스 / 챌린지 (v3.0.0) =================
+# 누구나 방을 만들고 참가하는 오픈 챌린지. 순위는 기간 안의 기록으로 실시간 집계한다.
+CHALLENGE_TYPES = [
+    {"key": "weekly_km", "label": "주간 거리 대결", "emoji": "🏃", "unit": "km", "days": 7,
+     "desc": "일주일 동안 누가 가장 많이 달렸나"},
+    {"key": "monthly_km", "label": "월간 거리 대결", "emoji": "📅", "unit": "km", "days": 30,
+     "desc": "한 달 누적 거리 순위"},
+    {"key": "best5k", "label": "5K 기록 대결", "emoji": "⚡", "unit": "time", "days": 14,
+     "desc": "5km 최고 기록(페이스)으로 승부"},
+    {"key": "best10k", "label": "10K 기록 대결", "emoji": "🔥", "unit": "time", "days": 14,
+     "desc": "10km 최고 기록(페이스)으로 승부"},
+    {"key": "course_time", "label": "코스 타임어택", "emoji": "🗺️", "unit": "time", "days": 14,
+     "desc": "같은 코스를 누가 가장 빠르게"},
+]
+CHALLENGE_TYPE_BY_KEY = {c["key"]: c for c in CHALLENGE_TYPES}
+CHALLENGE_MAX_PARTICIPANTS = 200
+
+# 코스 지도에서 지역 필터로 쓰는 값(추천 코스 지역 + 직접 입력)
+COURSE_AREAS = ["수원", "오산", "동탄", "서울", "인천", "부산", "기타"]
+
+# 러닝 피드 응원 이모지
+CHEER_EMOJIS = ["🔥", "👍", "👏", "💪"]

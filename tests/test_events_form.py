@@ -23,8 +23,8 @@ def test_date_options_cover_every_day_without_gap():
 
 
 def test_merge_options_keeps_picks_and_adds_typed():
-    out = _merge_options(["수원천 러닝코스"], "동탄호수공원 10km, 기숙사 1.3km 루프")
-    assert out == ["수원천 러닝코스", "동탄호수공원 10km", "기숙사 1.3km 루프"]
+    out = _merge_options(["수원천 러닝코스"], "동탄호수공원 10km, 우리 동네 3km 루프")
+    assert out == ["수원천 러닝코스", "동탄호수공원 10km", "우리 동네 3km 루프"]
 
 
 def test_merge_options_dedupes_and_ignores_blank():
@@ -35,7 +35,7 @@ def test_merge_options_dedupes_and_ignores_blank():
 
 def test_known_course_and_afterparty_options_present():
     names = [c["name"] for c in COURSES]
-    for wanted in ["동탄호수공원 7km", "동탄호수공원 10km", "오산천 억새밭", "기숙사 1.3km 루프"]:
+    for wanted in ["동탄호수공원 7km", "동탄호수공원 10km", "오산천 억새밭", "오산 시내 1.3km 루프"]:
         assert wanted in names
     for wanted in ["치킨", "소바", "뼈해장국", "고기"]:
         assert wanted in AFTERPARTY_OPTIONS

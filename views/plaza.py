@@ -103,12 +103,12 @@ def _praise(user: dict):
                 if ok:
                     st.rerun()
     else:
-        st.info("아직 다른 멤버가 없어요. 동료를 초대해보세요!")
+        st.info("아직 다른 러너가 없어요. 함께 뛸 친구를 초대해보세요!")
 
     inbox = db.praise_inbox(user["id"], limit=50)
     ui.md(ui.section("📬 내가 받은 칭찬", f"총 {len(inbox)}통"))
     if not inbox:
-        ui.md(ui.empty("💌", "아직 받은 칭찬이 없어요. 먼저 동료를 칭찬해보면 어떨까요?"))
+        ui.md(ui.empty("💌", "아직 받은 칭찬이 없어요. 먼저 다른 러너를 칭찬해보면 어떨까요?"))
     else:
         if st.button("모두 읽음 처리", key="praise_read", use_container_width=True):
             db.mark_praise_read(user["id"])

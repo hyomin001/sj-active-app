@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SJ Active — 삼지전자 러닝 & 운동 동호회 웹앱 (Streamlit 단일 엔트리).
+"""RunDay — 누구나 함께 뛰는 오픈 러닝 플랫폼 (Streamlit 단일 엔트리).
 
 pages/ 폴더 대신 st.session_state["page"] 값으로 화면을 골라 그리는 SPA 구조다.
 Streamlit Cloud에서 main file path = app.py 로 배포하면 된다.
@@ -10,16 +10,16 @@ import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
 from utils import db, logic, session, ui
-from utils.constants import APP_VERSION, DEPARTMENTS, SECURITY_QUESTIONS
+from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, REGIONS, SECURITY_QUESTIONS
 from utils.flash import flash, show_flashes
 
-st.set_page_config(page_title="SJ Active · 삼지전자 러닝 동호회", page_icon="🏃",
+st.set_page_config(page_title="RunDay · 오픈 러닝 플랫폼", page_icon="🏃",
                    layout="centered", initial_sidebar_state="collapsed")
 
 ui.apply_theme()
 
 
-@st.cache_resource(show_spinner="SJ Active를 준비하고 있어요...")
+@st.cache_resource(show_spinner="RunDay를 준비하고 있어요...")
 def _boot():
     db.init_indexes()
     return True
@@ -34,13 +34,13 @@ def _auth_screen():
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
     <span class="sj-dot"></span>
-    <span style="font-weight:900;letter-spacing:.22em;font-size:22px">SJ ACTIVE</span>
+    <span style="font-weight:900;letter-spacing:.22em;font-size:22px">RUNDAY</span>
   </div>
-  <div class="sj-muted" style="margin-top:6px;letter-spacing:.04em">삼지전자 러닝 & 운동 동호회</div>
+  <div class="sj-muted" style="margin-top:6px;letter-spacing:.04em">{APP_TAGLINE}</div>
   <div style="margin-top:12px">
-    <span class="sj-chip volt">🏃 러닝 기록</span>
-    <span class="sj-chip cyan">⚔️ 라이벌</span>
-    <span class="sj-chip gold">🎰 미션</span>
+    <span class="sj-chip volt">🤖 AI 코치</span>
+    <span class="sj-chip cyan">🗺️ 코스 지도</span>
+    <span class="sj-chip gold">🏁 오픈 레이스</span>
     <span class="sj-chip coral">🎖️ Lv.1~100</span>
   </div>
 </div>""")
@@ -74,20 +74,23 @@ def _auth_screen():
                         st.error("아이디 또는 비밀번호가 일치하지 않아요.")
 
     with tab_signup:
-        st.caption("동호회 운영진에게 받은 초대코드가 필요해요.")
+        _invite_on = db.invite_required()
+        st.caption("초대코드 없이 바로 가입할 수 있어요. 함께 뛸 이름만 정하면 끝!" if not _invite_on
+                   else "지금은 초대코드가 필요한 비공개 모드예요. 운영진에게 코드를 받아 주세요.")
         with st.form("signup_form"):
             su_username = st.text_input("아이디", placeholder="영문·숫자 3자 이상", key="su_username")
-            su_nickname = st.text_input("닉네임", placeholder="랭킹·톡방에 표시돼요 (16자 이내)", key="su_nickname")
+            su_nickname = st.text_input("닉네임", placeholder="피드·랭킹에 표시돼요 (16자 이내)", key="su_nickname")
             c1, c2 = st.columns(2)
             with c1:
                 su_pw = st.text_input("비밀번호", type="password", key="su_pw")
             with c2:
                 su_pw2 = st.text_input("비밀번호 확인", type="password", key="su_pw2")
-            su_dept = st.selectbox("소속팀 / 부서", DEPARTMENTS + ["직접 입력"], key="su_dept")
+            su_dept = st.selectbox("지역 / 크루", REGIONS + ["직접 입력"], key="su_dept",
+                                   help="수원 러너, 직장인 크루처럼 자유롭게 골라 주세요. 목록에 없으면 직접 입력!")
             su_dept_custom = ""
             if su_dept == "직접 입력":
-                su_dept_custom = st.text_input("부서 직접 입력", placeholder="예: 품질팀", key="su_dept_custom")
-            su_code = st.text_input("초대코드", placeholder="운영진에게 받은 코드", key="su_code")
+                su_dept_custom = st.text_input("지역 / 크루 직접 입력", placeholder="예: 화성 러너", key="su_dept_custom")
+            su_code = st.text_input("초대코드 (선택)", placeholder="비공개 모드일 때만 필요해요", key="su_code") if _invite_on else ""
             su_q = st.selectbox("비밀번호 찾기 질문", SECURITY_QUESTIONS, key="su_q")
             su_a = st.text_input("질문 답변", placeholder="대소문자 구분 없이 확인해요", key="su_a")
             submitted2 = st.form_submit_button("회원가입", type="primary", use_container_width=True)
@@ -107,7 +110,7 @@ def _auth_screen():
                         st.session_state["user"] = row
                         st.session_state["page"] = "home"
                         session.start(row)
-                        flash(f"{su_nickname}님, SJ Active에 오신 걸 환영해요! 🏃")
+                        flash(f"{su_nickname}님, RunDay에 오신 걸 환영해요! 🏃")
                         st.rerun()
                 else:
                     st.error(msg)
@@ -139,20 +142,22 @@ def _auth_screen():
 
     ui.md("""
 <div style="text-align:center;margin-top:22px" class="sj-muted">
-  <span style="font-size:11px">동호회 전용 앱이에요 · 데이터는 MongoDB(sj_active)에만 저장됩니다</span>
+  <span style="font-size:11px">{APP_NAME} · {APP_TAGLINE} · 데이터는 MongoDB(sj_active)에만 저장됩니다</span>
 </div>""")
     with st.expander("❓ 처음 오셨나요? 로그인 · 회원가입 안내"):
         st.markdown("""
-- **초대코드**가 있어야 가입할 수 있어요. 동호회 운영진에게 받아 주세요.
-- **회원가입** 탭에서 아이디·닉네임·비밀번호를 정하면 바로 로그인돼요.
+- **누구나 가입할 수 있어요.** 초대코드는 기본으로 필요 없어요(운영진이 비공개 모드로 바꾸면 필요).
+- **회원가입** 탭에서 아이디·닉네임·비밀번호와 지역/크루를 정하면 바로 시작돼요.
 - 비밀번호를 잊었다면 **비밀번호 찾기** 탭에서 가입할 때 고른 보안 질문에 답하면 돼요.
-- 로그인하면 화면 위에 **❓도움말** 버튼이 있어요. 처음 한 번만 읽어도 앱 전체가 보여요.
+- 로그인하면 화면 위에 **❓도움말** 버튼이 있어요. AI 코치·코스 지도·오픈 레이스까지 한 번에 볼 수 있어요.
 """)
 
 
 NAV = [
     ("home", "🏠", "홈"),
     ("runs", "🏃", "러닝"),
+    ("courses", "🗺️", "코스"),
+    ("coach", "🤖", "AI 코치"),
     ("events", "📅", "일정"),
     ("hall", "🏆", "명예전당"),
     ("chat", "💬", "톡방"),
@@ -181,6 +186,12 @@ def render_app(user: dict):
     if page == "runs":
         from views import runs
         runs.render(user)
+    elif page == "courses":
+        from views import courses
+        courses.render(user)
+    elif page == "coach":
+        from views import coach as coach_view
+        coach_view.render(user)
     elif page == "events":
         from views import events
         events.render(user)
@@ -292,12 +303,20 @@ def main():
                 st.session_state["help_open"] = False
                 st.session_state["page"] = "runs"
                 st.rerun()
+            if st.button("🤖 AI 코치 보기", key="help_go_coach", use_container_width=True):
+                st.session_state["help_open"] = False
+                st.session_state["page"] = "coach"
+                st.rerun()
             if st.button("⚔️ 라이벌 찾기", key="help_go_rival", use_container_width=True):
                 st.session_state["help_open"] = False
                 st.session_state["page"] = "club"
                 st.session_state["club_section"] = "rival"
                 st.rerun()
         with go2:
+            if st.button("🗺️ 코스 지도 보기", key="help_go_courses", use_container_width=True):
+                st.session_state["help_open"] = False
+                st.session_state["page"] = "courses"
+                st.rerun()
             if st.button("📅 일정 · 대회 보기", key="help_go_events", use_container_width=True):
                 st.session_state["help_open"] = False
                 st.session_state["page"] = "events"
@@ -333,7 +352,7 @@ def main():
 
     ui.md(f"""
 <div style="text-align:center;margin-top:26px;color:#5E6C72;font-size:10.5px">
-  SJ ACTIVE · 삼지전자 러닝 & 운동 동호회 · made for runners 🏃 · v{APP_VERSION}
+  RUNDAY · 누구나 함께 뛰는 오픈 러닝 플랫폼 · made for runners 🏃 · v{APP_VERSION}
 </div>""")
 
 

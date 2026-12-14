@@ -3,28 +3,38 @@
 import streamlit as st
 
 from utils import card, db, logic, session, ui
-from utils.constants import BADGES, DEPARTMENTS, EXP_RULES, LEGACY_DEPT_RENAMES, SECURITY_QUESTIONS
+from utils.constants import (
+    BADGES,
+    DEPARTMENTS,
+    EXP_RULES,
+    LEGACY_DEPT_RENAMES,
+    LEGACY_DEPARTMENTS,
+    REGIONS,
+    SECURITY_QUESTIONS,
+)
 from utils.flash import flash
 
 
 def _settings(user: dict):
     ui.md(ui.section("⚙️ 계정 설정", ""))
-    with st.expander("✏️ 닉네임 · 소속 변경"):
+    with st.expander("✏️ 닉네임 · 지역/크루 변경", expanded=False):
         with st.form("profile_form"):
             nick = st.text_input("닉네임", value=user["nickname"], max_chars=16)
-            # 조직도 개편 전 이름으로 저장된 회원이면 지금 팀 이름을 알려 준다(강제 변경은 안 함).
+            # 옛 동호회 소속으로 저장된 회원이면 RunDay에서는 지역/크루로 바꿀 수 있다고 알려 준다(강제 변경 없음).
             if user["department"] in LEGACY_DEPT_RENAMES:
-                st.caption(f"ℹ️ 조직도가 개편돼 '{user['department']}'은(는) "
-                           f"'{LEGACY_DEPT_RENAMES[user['department']]}'으로 바뀌었어요. 아래에서 새 소속을 골라 주세요.")
-            known = user["department"] in DEPARTMENTS
-            dept_options = DEPARTMENTS + ["직접 입력"]
-            dept = st.selectbox("소속팀", dept_options,
-                                index=DEPARTMENTS.index(user["department"]) if known else len(DEPARTMENTS))
+                st.caption(f"ℹ️ '{user['department']}'은(는) 예전 동호회 소속 이름이에요. RunDay에서는 지역/크루로 "
+                           f"자유롭게 바꿀 수 있어요(예: '{LEGACY_DEPT_RENAMES[user['department']]}' → '수원 러너').")
+            elif user["department"] in DEPARTMENTS or user["department"] in LEGACY_DEPARTMENTS:
+                st.caption(f"ℹ️ '{user['department']}'은(는) 예전 동호회 시절 소속이에요. 아래에서 지역/크루로 바꿀 수 있어요.")
+            known = user["department"] in REGIONS
+            dept_options = REGIONS + ["직접 입력"]
+            dept = st.selectbox("지역 / 크루", dept_options,
+                                index=REGIONS.index(user["department"]) if known else len(REGIONS))
             dept_custom = ""
             if dept == "직접 입력":
-                dept_custom = st.text_input("부서 직접 입력", value="" if known else user["department"])
+                dept_custom = st.text_input("지역 / 크루 직접 입력", value="" if known else user["department"])
             if st.form_submit_button("저장", use_container_width=True):
-                dept = dept_custom.strip() or "기타" if dept == "직접 입력" else dept
+                dept = db.normalize_region(dept_custom) if dept == "직접 입력" else dept
                 with st.spinner("프로필을 저장하고 있어요..."):
                     ok1, m1 = db.change_nickname(user["id"], nick)
                     ok2, m2 = db.change_department(user["id"], dept)
@@ -168,7 +178,7 @@ def render(user: dict):
             png = st.session_state["level_card_png"]
             st.image(png, use_container_width=True)
             st.download_button("⬇️ 프로필 카드 저장", data=png,
-                               file_name=f"sjactive_profile_Lv{prog['level']}.png", mime="image/png",
+                               file_name=f"runday_profile_Lv{prog['level']}.png", mime="image/png",
                                use_container_width=True, type="primary")
 
     # ---- EXP 규칙 ----

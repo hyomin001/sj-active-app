@@ -400,8 +400,8 @@ def generate_story_card(run: dict, user: dict, level_info: dict, month_km: float
 
     # ---- 상단 브랜드 / 날짜 ----
     draw.ellipse((72, 96, 98, 122), fill=accent)
-    _draw_tracked(draw, (116, 86), "SJ ACTIVE", _font(_BOLD, 44), ink, tracking=10)
-    draw.text((72, 150), "삼지전자 러닝 & 운동 동호회", font=_font(_REG, 28), fill=muted)
+    _draw_tracked(draw, (116, 86), "RUNDAY", _font(_BOLD, 44), ink, tracking=10)
+    draw.text((72, 150), "누구나 함께 뛰는 오픈 러닝", font=_font(_REG, 28), fill=muted)
 
     date_txt = ".".join(str(run.get("date", "")).split("-"))
     f_date = _font(_BOLD, 30)
@@ -540,7 +540,7 @@ def generate_level_card(user: dict, level_info: dict, stats: dict, badge_count: 
     draw = ImageDraw.Draw(img)
 
     draw.ellipse((72, 92, 96, 116), fill=VOLT)
-    _draw_tracked(draw, (114, 84), "SJ ACTIVE", _font(_BOLD, 44), TEXT, tracking=10)
+    _draw_tracked(draw, (114, 84), "RUNDAY", _font(_BOLD, 44), TEXT, tracking=10)
     draw.text((72, 146), "MY RUNNING PROFILE", font=_font(_REG, 30), fill=SUB)
 
     grade = level_info["grade"]
@@ -594,7 +594,7 @@ def generate_level_card(user: dict, level_info: dict, stats: dict, badge_count: 
     draw.text((104, ny + 62), next_txt, font=_font(_BOLD, 40), fill=TEXT)
     draw.text((104, ny + 120), f"총 {level_info['total_exp']:,} EXP · {level_info.get('points', 0):,} P",
               font=_font(_REG, 30), fill=SUB)
-    draw.text((W - 216, ny + 120), "SJ ACTIVE", font=_font(_BOLD, 26), fill=(96, 112, 118))
+    draw.text((W - 216, ny + 120), "RUNDAY", font=_font(_BOLD, 26), fill=(96, 112, 118))
 
     draw.line((72, 1760, W - 72, 1760), fill=(40, 52, 56), width=2)
     draw.text((72, 1784), "SUWON · OSAN  RUNNING CREW", font=_font(_BOLD, 26), fill=SUB)

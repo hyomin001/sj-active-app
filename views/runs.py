@@ -1,11 +1,11 @@
 # -*- coding: utf-8 -*-
-"""러닝 기록 · 랭킹 · 나의 러닝 카드 · 14주 히트맵."""
+"""러닝 기록 · GPX 지도 · AI 코치 즉시 피드백 · 전체 러닝 피드 · 랭킹 · 러닝 카드 · 히트맵."""
 import datetime as dt
 
 import streamlit as st
 
-from utils import card, db, logic, ui
-from utils.constants import COURSES
+from utils import card, coach, db, gpx, logic, mapview, ui
+from utils.constants import CHEER_EMOJIS, COURSES
 from utils.flash import flash
 
 
@@ -75,22 +75,105 @@ def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: 
         st.caption(f'내 순위: {mine["rank"]}위')
 
 
+# ---------------------------------------------------------------- AI 코치 즉시 피드백
+def _last_run_feedback(user: dict) -> None:
+    rid = st.session_state.get("last_run_id")
+    if not rid:
+        return
+    run = db.get_run(rid)
+    if not run or str(run.get("user_id")) != user["id"]:
+        st.session_state.pop("last_run_id", None)
+        return
+    runs = list(reversed(db.my_runs(user["id"], limit=60)))   # 오래된 → 최신
+    feedback = coach.run_feedback(run, runs, db.get_goal(user["id"]))
+    ui.md(ui.coach_feedback_card(feedback))
+    points = db.route_points_of(run)
+    if points:
+        ui.md(ui.section("내가 달린 경로", f'{logic.fmt_km(run.get("distance_km"))}km · GPX 지도'))
+        mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "오늘 러닝"}],
+                                        height=300), height=300)
+    c1, c2 = st.columns(2)
+    with c1:
+        if st.button("🤖 AI 코치 자세히 보기", key="last_run_coach", type="primary", use_container_width=True):
+            st.session_state.pop("last_run_id", None)
+            st.session_state["page"] = "coach"
+            st.rerun()
+    with c2:
+        if st.button("닫기", key="last_run_close", use_container_width=True):
+            st.session_state.pop("last_run_id", None)
+            st.rerun()
+
+
+# ---------------------------------------------------------------- 기록 등록
+def _gpx_uploader(user: dict) -> dict:
+    """GPX 업로드 → 파싱 결과를 돌려준다(폼 기본값을 채우는 데 쓴다)."""
+    uploader = st.file_uploader("GPX 파일 (선택 · 가민·삼성헬스·스트라바 표준)", type=["gpx", "xml", "gz"],
+                               key="gpx_upload",
+                               help="올리면 거리·시간·고도를 자동으로 채우고, [공개 공유]를 켜면 코스 지도에 경로가 올라가요.")
+    if uploader is None:
+        return {}
+    raw = uploader.getvalue()
+    key = f"{uploader.name}:{len(raw)}"
+    if st.session_state.get("gpx_key") != key:
+        info = gpx.parse_gpx(raw)
+        st.session_state["gpx_key"] = key
+        st.session_state["gpx_info"] = info
+        if info.get("ok"):
+            # 폼 위젯 기본값은 '새 파일'마다 한 번만 채운다(사용자가 고친 값을 덮지 않게)
+            st.session_state["gpx_filled_key"] = key
+            st.session_state["gpx_fill"] = info
+            st.session_state["su_distance_gpx"] = min(200.0, max(0.1, round(info["distance_km"], 1)))
+            sec = int(info.get("duration_sec") or 0)
+            st.session_state["su_h_gpx"] = min(23, sec // 3600)
+            st.session_state["su_m_gpx"] = (sec % 3600) // 60
+            st.session_state["su_s_gpx"] = sec % 60
+    info = st.session_state.get("gpx_info") or {}
+    if info.get("ok"):
+        ui.md(f"""
+<div class="sj-card" style="padding:11px 13px">
+  <div class="sj-row"><span class="sj-chip volt">✅ GPX 읽기 완료</span>
+  <span class="sj-muted" style="font-size:11px">{gpx.gpx_summary(info)}</span></div>
+</div>
+""")
+        mapview.show(mapview.routes_map([{"points": info["points"], "label": uploader.name}], height=260), height=260)
+        st.caption("아래 폼의 거리·시간이 GPX 값으로 채워졌어요. 필요하면 고쳐서 저장하세요.")
+    elif info.get("error"):
+        st.error(info["error"])
+    return info if info.get("ok") else {}
+
+
 def _record_form(user: dict):
+    ui.md(ui.section("러닝 기록", "GPX를 올리면 거리·시간·경로가 자동으로 채워져요",
+                     right='<span class="sj-chip cyan">🗺️ GPX 지원</span>'))
+    info = _gpx_uploader(user)
+    today = logic.now_kst().date()
+    start_date = today
+    run_time_default = dt.time(19, 0)
+    if info.get("start_time"):
+        try:
+            started = dt.datetime.fromisoformat(info["start_time"]).astimezone(logic.KST)
+            start_date = started.date()
+            run_time_default = started.time().replace(second=0, microsecond=0)
+        except Exception:
+            pass
+    distance_default = float(st.session_state.get("su_distance_gpx") or 5.0) if info else 5.0
     with st.form("run_form", clear_on_submit=False):
-        date_str = st.date_input("날짜", value=logic.now_kst().date(), max_value=logic.now_kst().date(),
-                                 format="YYYY-MM-DD")
+        date_str = st.date_input("날짜", value=start_date, max_value=today, format="YYYY-MM-DD")
         c1, c2 = st.columns([1.2, 1])
         with c1:
-            distance = st.number_input("거리 (km)", min_value=0.1, max_value=200.0, value=5.0, step=0.1,
-                                       format="%.1f")
+            distance = st.number_input("거리 (km)", min_value=0.1, max_value=200.0, value=distance_default,
+                                       step=0.1, format="%.1f")
         with c2:
-            run_time = st.time_input("출발 시각", value=dt.time(19, 0), step=300,
+            run_time = st.time_input("출발 시각", value=run_time_default, step=300,
                                      help="새벽/야간 러너 뱃지 판정에 쓰여요")
         ui.md('<div class="sj-muted" style="font-size:12px;margin-bottom:2px">걸린 시간</div>')
         h1, h2, h3 = st.columns(3)
-        hours = h1.number_input("시", min_value=0, max_value=23, value=0, step=1)
-        minutes = h2.number_input("분", min_value=0, max_value=59, value=30, step=1)
-        seconds = h3.number_input("초", min_value=0, max_value=59, value=0, step=5)
+        hours = h1.number_input("시", min_value=0, max_value=23,
+                                value=int(st.session_state.get("su_h_gpx") or 0) if info else 0, step=1)
+        minutes = h2.number_input("분", min_value=0, max_value=59,
+                                  value=int(st.session_state.get("su_m_gpx") or 30) if info else 30, step=1)
+        seconds = h3.number_input("초", min_value=0, max_value=59,
+                                  value=int(st.session_state.get("su_s_gpx") or 0) if info else 0, step=5)
         course_names = [c["name"] + f" ({c['km']}km)" for c in COURSES]
         preset = st.session_state.get("preset_course")
         preset_idx = next((i + 1 for i, n in enumerate(course_names) if n.startswith(str(preset))), 0) if preset else 0
@@ -102,26 +185,109 @@ def _record_form(user: dict):
             share = st.checkbox("톡방에 자동 공유", value=True)
         with c4:
             room = st.selectbox("공유할 톡방", ["전체톡", "번개모집톡"], label_visibility="collapsed")
+        share_public = st.checkbox("🌍 지도에 경로 공개 (다른 러너가 내 코스를 보고 도전할 수 있어요)",
+                                   value=bool(info), help="GPX 경로가 있을 때만 코스 지도에 표시돼요.")
         submitted = st.form_submit_button("🏃 기록 저장", type="primary", use_container_width=True)
 
     if not submitted:
         return
     course = custom.strip() or ("" if choice == "자유 코스" else choice.split(" (")[0])
+    if info and not course:
+        course = (info.get("name") or "").strip()[:60]
     with st.spinner("러닝 기록을 저장하고 있어요..."):
         ok, msg, rid = db.save_run(
             user, date_str.strftime("%Y-%m-%d"), distance, hours, minutes, seconds,
             course=course, memo=memo, run_time=run_time.strftime("%H:%M"),
             share_chat=share, room=room,
+            route_points=info.get("points") if info else None,
+            elevation_gain=info.get("elevation_gain", 0) if info else 0,
+            share_public=share_public, source="gpx" if info else "manual",
+            gpx_name=info.get("name", "") if info else "",
         )
         new = db.evaluate_user_badges(user) if ok else []
     if ok:
         flash(msg + (f" · 새 뱃지 {len(new)}개!" if new else ""), "success")
         st.session_state["last_run_id"] = rid
+        st.session_state.pop("gpx_key", None)
+        st.session_state.pop("gpx_info", None)
+        st.session_state.pop("gpx_fill", None)
+        st.session_state.pop("preset_course", None)
         st.rerun()
     else:
         flash(msg, "error")
 
 
+# ---------------------------------------------------------------- 러닝 피드
+def _feed_tab(user: dict):
+    uid = user["id"]
+    ui.md(ui.section("⚡ 전체 러닝 피드", "다른 러너 기록에 🔥응원과 댓글을 남겨보세요",
+                     right='<span class="sj-chip volt">LIVE</span>'))
+    limit = int(st.session_state.get("feed_limit", 12))
+    runs = db.feed_runs(limit=limit)
+    if not runs:
+        ui.md(ui.empty("⚡", "아직 피드가 비어 있어요. 첫 기록의 주인공이 되어보세요!"))
+        return
+    ids = [str(r["_id"]) for r in runs]
+    cheers = db.run_cheer_counts(ids)
+    comments = db.run_comment_counts(ids)
+    my_cheers = db.run_cheers_by(ids, uid)
+    for run in runs:
+        rid = str(run["_id"])
+        is_me = str(run.get("user_id")) == uid
+        type_info = coach.classify_run(run.get("distance_km"), run.get("pace_sec"),
+                                       run.get("duration_sec"))
+        points = db.route_points_of(run)
+        ui.md(ui.run_feed_card(run, cheers.get(rid, 0), comments.get(rid, 0), rid in my_cheers,
+                               is_me=is_me, type_info=type_info, has_route=bool(points)))
+        c1, c2, c3 = st.columns(3)
+        with c1:
+            label = f"🔥 응원 {cheers.get(rid, 0)}"
+            if st.button(label, key=f"cheer_{rid}", use_container_width=True,
+                         type="primary" if rid in my_cheers else "secondary"):
+                ok, msg, _n = db.toggle_run_cheer(rid, user)
+                flash(msg, "success" if ok else "error")
+                st.rerun()
+        with c2:
+            if st.button(f"💬 댓글 {comments.get(rid, 0)}", key=f"cmt_toggle_{rid}", use_container_width=True):
+                current = st.session_state.get("open_comment")
+                st.session_state["open_comment"] = None if current == rid else rid
+                st.rerun()
+        with c3:
+            if points and (run.get("public") or is_me):
+                if st.button("🗺️ 경로", key=f"map_toggle_{rid}", use_container_width=True):
+                    current = st.session_state.get("open_map")
+                    st.session_state["open_map"] = None if current == rid else rid
+                    st.rerun()
+            elif run.get("course"):
+                if st.button("🏃 이 코스 도전", key=f"feed_do_{rid}", use_container_width=True):
+                    st.session_state["preset_course"] = run.get("course")
+                    st.session_state["page"] = "runs"
+                    st.rerun()
+        if st.session_state.get("open_map") == rid and points:
+            mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "러닝"}],
+                                            height=280), height=280)
+            st.caption("공개된 경로만 지도로 볼 수 있어요.")
+        if st.session_state.get("open_comment") == rid:
+            cmt_rows = db.list_run_comments(rid, limit=20)
+            for cmt in cmt_rows:
+                ui.md(f"""<div class="sj-li" style="margin-bottom:5px">{ui.avatar(cmt.get('nickname',''))}
+<div style="flex:1;min-width:0"><div class="t">{ui.esc(cmt.get('nickname',''))}</div>
+<div class="m">{ui.esc_br(cmt.get('text',''))}</div></div></div>""")
+            with st.form(f"cmt_form_{rid}", clear_on_submit=True):
+                text = st.text_input("댓글", placeholder="응원 한마디 (최대 300자)", max_chars=300,
+                                     label_visibility="collapsed")
+                if st.form_submit_button("댓글 남기기", use_container_width=True):
+                    ok, msg = db.add_run_comment(rid, user, text)
+                    flash(msg, "success" if ok else "error")
+                    st.rerun()
+        st.write("")
+    if len(runs) >= limit:
+        if st.button("피드 더 보기", key="feed_more", use_container_width=True):
+            st.session_state["feed_limit"] = limit + 12
+            st.rerun()
+
+
+# ---------------------------------------------------------------- 러닝 카드
 def _card_maker(user: dict, runs: list):
     if not runs:
         ui.md(ui.empty("🃏", "나의 러닝 카드로 만들 기록이 아직 없어요."))
@@ -144,7 +310,7 @@ def _card_maker(user: dict, runs: list):
         png = st.session_state[cache_key]
         st.image(png, use_container_width=True)
         st.download_button("⬇️ 나의 러닝 카드 저장 (1080×1920)", data=png,
-                           file_name=f"sjactive_{run['date']}_{run['distance_km']}km.png",
+                           file_name=f"runday_{run['date']}_{run['distance_km']}km.png",
                            mime="image/png", use_container_width=True, type="primary")
         st.caption("페이스에 따라 5가지 테마(3분대 엘리트 · 4분대 패스트 · 5분대 템포 · "
                    "6분대 리커버리 · 7분대 이상 힐링)가 자동으로 바뀌어요. 스토리·단톡방에 바로 올릴 수 있는 1080×1920 크기예요.")
@@ -157,7 +323,7 @@ def render(user: dict):
                    for r in db.my_runs(uid, limit=300) if logic.in_month(r["date"]))
     streak = db.compute_user_stats(db.user_profile(uid) or user)["current_streak"]
 
-    ui.md(ui.hero("RUN LOG", "러닝 기록", "기록하면 EXP·포인트가 쌓이고 랭킹이 바뀝니다",
+    ui.md(ui.hero("RUN LOG", "러닝 기록", "기록하면 AI 코치 피드백 + EXP·포인트가 바로 붙어요",
                         right=f'<span class="sj-chip volt">이번 달 {logic.fmt_km(month_km)}km</span>'))
     ui.md(ui.stats([
         ("누적 거리", f'{logic.fmt_km(totals["total_km"])}<span style="font-size:12px"> km</span>', f'{totals["run_count"]}회'),
@@ -165,21 +331,28 @@ def render(user: dict):
         ("연속 기록", f'{streak}<span style="font-size:12px"> 일</span>', f'최장 {logic.fmt_km(totals["longest_km"])}km'),
     ], cols=3))
 
+    _last_run_feedback(user)
+
     feats = db.get_features()
     labels = ["➕ 기록"]
     if feats.get("ranking", True):
         labels.append("🏆 랭킹")
+    if feats.get("feed", True):
+        labels.append("⚡ 피드")
     labels += ["🃏 러닝 카드", "🔥 히트맵"]
     tabs = st.tabs(labels)
     tab_log = tabs[0]
     idx = 1
     tab_rank = None
+    tab_feed = None
     if feats.get("ranking", True):
         tab_rank = tabs[idx]
         idx += 1
+    if feats.get("feed", True):
+        tab_feed = tabs[idx]
+        idx += 1
     tab_mine, tab_heat = tabs[idx], tabs[idx + 1]
     with tab_log:
-        ui.md(ui.section("오늘의 러닝", "거리·시간을 넣으면 페이스는 자동 계산"))
         _record_form(user)
 
     if tab_rank is not None:
@@ -199,6 +372,10 @@ def render(user: dict):
                 _rank_block(db.ranking_best_pace(), "pace_sec", uid, pace=True)
             with sub6:
                 _rank_block(db.ranking_levels(), "level", uid, level=True)
+
+    if tab_feed is not None:
+        with tab_feed:
+            _feed_tab(user)
 
     with tab_mine:
         ui.md(ui.section("나의 러닝 카드", "1080×1920 PNG · 페이스별 5가지 테마"))

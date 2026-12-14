@@ -64,9 +64,9 @@ def test_grade_bands():
     assert grade_for_level(45)["name"] == "하프 정복자"
     assert grade_for_level(70)["name"] == "4분대 마스터"
     assert grade_for_level(90)["name"] == "삼지 레전드"
-    assert grade_for_level(100)["name"] == "SJ 그랜드마스터"
+    assert grade_for_level(100)["name"] == "런데이 그랜드마스터"
     assert grade_for_level(0)["name"] == "워킹 새싹"
-    assert grade_for_level(999)["name"] == "SJ 그랜드마스터"
+    assert grade_for_level(999)["name"] == "런데이 그랜드마스터"
 
 
 def test_run_rewards():

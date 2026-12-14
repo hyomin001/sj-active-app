@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""SJ Active MongoDB 데이터 계층.
+"""RunDay MongoDB 데이터 계층.
 
 - 연결 정보는 Streamlit secrets의 MONGO_URI / MONGO_DB_NAME 에서 읽는다.
 - DB 이름 기본값은 "sj_active" (기존 hellini_routine 등 다른 앱과 완전 분리).
@@ -29,13 +29,18 @@ from utils.auth import hash_password, verify_password
 from utils.constants import (
     ALL_DEPARTMENTS,
     BADGE_BY_ID,
+    CHALLENGE_MAX_PARTICIPANTS,
+    CHALLENGE_TYPE_BY_KEY,
     CHAT_ROOMS,
     DEFAULT_CHALLENGE_TARGET_KM,
     DEFAULT_INVITE_CODE,
+    DEFAULT_REGION,
     HOF_KM,
     HOF_LABELS,
+    INVITE_REQUIRED_DEFAULT,
     MISSION_BY_ID,
     MISSIONS,
+    REGIONS,
     SECURITY_QUESTIONS,
 )
 
@@ -56,7 +61,15 @@ COMMON_PASSWORDS = {
     "admin", "admin123", "administrator", "letmein", "iloveyou", "welcome", "monkey",
     "dragon", "football", "baseball", "sunshine", "princess", "kakao", "naver",
 }
-FEATURE_KEYS = {"ranking": "랭킹", "rival": "라이벌", "race": "이번 달 개인 레이스"}
+FEATURE_KEYS = {
+    "ranking": "랭킹",
+    "rival": "라이벌",
+    "race": "이번 달 개인 레이스",
+    "courses": "코스 지도",
+    "coach": "AI 코치",
+    "feed": "러닝 피드",
+}
+SETTING_INVITE_KEY = "invite_required"
 MAX_RACE_NAME = 80            # 명예의 전당 — 공식 대회명 최대 길이
 
 _TEST_DB = None
@@ -224,6 +237,15 @@ def init_indexes():
     db.race_records.create_index([("event", ASCENDING), ("time_sec", ASCENDING)])
     db.race_records.create_index([("user_id", ASCENDING), ("race_date", DESCENDING)])
     db.race_records.create_index([("status", ASCENDING), ("created_at", DESCENDING)])
+    # RunDay v3: 코스 공유 · 오픈 레이스 · 기록 응원/댓글
+    db.courses.create_index([("created_at", DESCENDING)])
+    db.courses.create_index([("public", ASCENDING), ("created_at", DESCENDING)])
+    db.courses.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
+    db.challenges.create_index([("created_at", DESCENDING)])
+    db.challenges.create_index([("ends", ASCENDING)])
+    db.run_cheers.create_index([("run_id", ASCENDING), ("user_id", ASCENDING)], unique=True)
+    db.run_comments.create_index([("run_id", ASCENDING), ("created_at", ASCENDING)])
+    db.runs.create_index([("public", ASCENDING), ("created_at", DESCENDING)])
 
 
 # ============================================================
@@ -236,6 +258,22 @@ def invite_code() -> str:
 def invite_code_ok(code: str) -> bool:
     """대소문자·공백 무관하게 초대코드를 검사한다."""
     return (code or "").strip().upper() == invite_code().strip().upper()
+
+
+@_read_cached(SETTING_CACHE_TTL)
+def invite_required() -> bool:
+    """초대코드가 필요한지. v3.0.0 기본값은 '필요 없음'(오픈 가입)."""
+    raw = get_setting(SETTING_INVITE_KEY, None)
+    if raw is None:
+        return bool(INVITE_REQUIRED_DEFAULT)
+    return bool(raw)
+
+
+def set_invite_required(required: bool):
+    """관리자가 초대코드 필수 여부를 켜고 끈다."""
+    set_setting(SETTING_INVITE_KEY, bool(required))
+    return True, ("초대코드가 필요한 비공개 모드로 바꿨어요." if required
+                  else "누구나 바로 가입할 수 있는 오픈 모드로 바꿨어요.")
 
 
 def admin_usernames() -> set:
@@ -405,7 +443,11 @@ def nickname_exists(nickname: str) -> bool:
 
 def create_user(username, password, nickname, department, security_question, security_answer,
                 code="", allow_admin=False):
-    """회원가입. 초대코드 검증 + PBKDF2 해시 저장. 관리자 아이디는 코드 없이도 허용."""
+    """회원가입. PBKDF2 해시 저장.
+
+    v3.0.0부터 초대코드는 기본으로 필요 없다(오픈 가입). 관리자가 설정에서 켜면 그때만 검사한다.
+    department는 지역/크루 이름 또는 직접 입력한 소속(최대 20자)이다.
+    """
     username = (username or "").strip()
     nickname = (nickname or "").strip()
     department = (department or "").strip()[:20]
@@ -425,15 +467,18 @@ def create_user(username, password, nickname, department, security_question, sec
     if any(ch in nickname for ch in "<>") or not nickname:
         return False, "닉네임에 사용할 수 없는 문자가 있어요."
     if not department:
-        return False, "소속팀/부서를 선택해주세요."
+        return False, "지역/크루를 선택하거나 입력해주세요."
     if len(department) > 20:
-        return False, "부서명은 20자 이내로 입력해주세요."
+        return False, "지역/크루 이름은 20자 이내로 입력해주세요."
     if username_exists(username):
         return False, "이미 사용 중인 아이디예요."
     if nickname_exists(nickname):
         return False, "이미 사용 중인 닉네임이에요."
-    if not invite_code_ok(code):
-        return False, "초대코드가 올바르지 않아요. 동호회 운영진에게 문의해주세요."
+    # 오픈 가입이어도 운영자 아이디(ADMIN_USERNAMES)는 아무나 선점할 수 없다 — 초대코드가 있어야 한다.
+    if is_admin(username) and not (allow_admin or invite_code_ok(code)):
+        return False, "운영자 전용 아이디예요. 초대코드가 필요해요."
+    if invite_required() and not invite_code_ok(code):
+        return False, "초대코드가 올바르지 않아요. 운영진에게 문의해주세요."
 
     salt, pw_hash = hash_password(password)
     ans_salt = ans_hash = None
@@ -566,12 +611,43 @@ def change_nickname(user_id, new_nickname):
 
 
 def change_department(user_id, department):
-    # 조직도 개편 전 이름(SW팀·HW팀·기구팀)으로 저장된 기존 회원도 그대로 저장할 수 있게 둔다.
-    if department not in ALL_DEPARTMENTS:
-        return False, "올바른 부서를 선택해주세요."
+    """소속(지역/크루) 변경.
+
+    v3.0.0부터는 REGIONS 목록 + 직접 입력(최대 20자)을 모두 받는다.
+    v2.x 삼지전자 동호회 시절 부서 이름(ALL_DEPARTMENTS)은 기존 회원 데이터라 그대로 허용한다.
+    """
+    department = (department or "").strip()
+    if not department:
+        return False, "지역/크루를 선택하거나 입력해주세요."
+    if len(department) > 20:
+        return False, "지역/크루 이름은 20자 이내로 입력해주세요."
     get_db().users.update_one({"_id": ObjectId(str(user_id))}, {"$set": {"department": department}})
     clear_read_cache()
-    return True, "소속팀을 변경했어요."
+    return True, "지역/크루를 변경했어요."
+
+
+def normalize_region(value) -> str:
+    """가입·프로필 입력값을 소속 문자열로 정리한다(빈 값은 기본 지역)."""
+    text = (value or "").strip()[:20]
+    return text or DEFAULT_REGION
+
+
+def region_members() -> dict:
+    """지역/크루별 인원수 {소속: 인원}."""
+    counts: dict = {}
+    for user in get_db().users.find({}, {"department": 1}):
+        dept = user.get("department") or DEFAULT_REGION
+        counts[dept] = counts.get(dept, 0) + 1
+    return dict(sorted(counts.items(), key=lambda kv: -kv[1]))
+
+
+def region_list() -> list:
+    """화면 필터용 소속 목록(REGIONS + DB에 있는 직접 입력 값)."""
+    known = list(REGIONS)
+    for dept in region_members().keys():
+        if dept not in known and dept not in ALL_DEPARTMENTS:
+            known.append(dept)
+    return known
 
 
 def change_password(user_id, current_password, new_password):
@@ -845,7 +921,13 @@ def attendance_count(user_id) -> int:
 # 러닝 기록
 # ============================================================
 def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course="", memo="",
-             run_time="", share_chat=False, room="전체톡"):
+             run_time="", share_chat=False, room="전체톡", route_points=None,
+             elevation_gain=0, area="", share_public=False, source="manual", gpx_name=""):
+    """러닝 기록 저장.
+
+    v3.0.0 확장: GPX 경로(route_points)·획득 고도·지역·지도 공개(share_public)를 함께 저장한다.
+    기존 호출(위치 인자 7개 + course/memo/run_time/share_chat/room)은 그대로 동작한다.
+    """
     km = logic.to_float(distance_km, 0) or 0
     duration = logic.parse_hms(hours, minutes, seconds)
     if km <= 0:
@@ -868,12 +950,22 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
                                  "distance_km": round(km, 3), "duration_sec": duration})
     if dup:
         return False, "같은 날짜·거리·시간의 기록이 이미 있어요. 중복 저장은 막았어요.", None
+    points = _clean_route_points(route_points)
     doc = {
         "user_id": user["id"], "nickname": user["nickname"], "department": user["department"],
         "date": date_str, "distance_km": round(km, 3), "duration_sec": duration,
         "pace_sec": pace, "course": (course or "").strip()[:60], "memo": (memo or "").strip()[:300],
         "run_time": (run_time or "")[:5], "created_at": _now(),
+        "area": (area or user.get("department") or "")[:20],
+        "public": bool(share_public),
+        "source": "gpx" if source == "gpx" else "manual",
     }
+    if points:
+        doc["route_points"] = points
+        doc["gpx_name"] = (gpx_name or "")[:60]
+    gain = logic.to_int(elevation_gain, 0) or 0
+    if gain > 0:
+        doc["elevation_gain"] = min(gain, 20000)
     res = get_db().runs.insert_one(doc)
     rid = str(res.inserted_id)
     clear_read_cache()
@@ -1801,7 +1893,7 @@ def perfect_month_attendance(user_id) -> bool:
 # ============================================================
 # 일반 투표 (polls)
 # ============================================================
-SYSTEM_USER = {"id": "system", "nickname": "SJ Active 운영진", "department": "운영"}
+SYSTEM_USER = {"id": "system", "nickname": "RunDay 운영진", "department": "운영"}
 
 
 def _poll_voter_hash(user_id) -> str:
@@ -3056,3 +3148,500 @@ def recent_activity(limit: int = 8) -> list:
                       "text": f"{e['type']} '{e['title']}' 등록", "date": e["date"]})
     items.sort(key=lambda x: x["at"], reverse=True)
     return items[:limit]
+
+
+# ============================================================
+# RunDay v3.0.0 — 러닝 지도 · 코스 공유 · 피드 응원 · 오픈 레이스 · 목표 대회
+# ============================================================
+MAX_ROUTE_POINTS = 600
+
+
+def _clean_route_points(points) -> list:
+    """GPX/지도에서 온 좌표를 [lat, lon] 목록으로 정리한다(최대 600개)."""
+    out = []
+    for point in points or []:
+        try:
+            lat, lon = float(point[0]), float(point[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if -90 <= lat <= 90 and -180 <= lon <= 180:
+            out.append([round(lat, 6), round(lon, 6)])
+    if len(out) > MAX_ROUTE_POINTS:
+        step = (len(out) - 1) / float(MAX_ROUTE_POINTS - 1)
+        out = [out[int(round(i * step))] for i in range(MAX_ROUTE_POINTS)]
+    return out
+
+
+def route_points_of(run: dict) -> list:
+    """기록 문서에 저장된 지도 경로(없으면 빈 목록)."""
+    return _clean_route_points((run or {}).get("route_points") or [])
+
+
+# ---------------------------------------------------------------- 피드
+@_read_cached()
+def feed_runs(limit: int = 30, area: str = "", public_only: bool = False) -> list:
+    """전체 러닝 피드 — 최근 기록을 날짜·저장 시각 역순으로."""
+    query: dict = {}
+    if area:
+        query["area"] = area
+    if public_only:
+        query["public"] = True
+    return list(get_db().runs.find(query).sort([("date", DESCENDING), ("created_at", DESCENDING)])
+                .limit(max(1, int(limit))))
+
+
+def get_run(run_id):
+    oid = _oid(run_id)
+    return get_db().runs.find_one({"_id": oid}) if oid else None
+
+
+def toggle_run_cheer(run_id, user: dict) -> tuple:
+    """기록에 응원(🔥/👍)을 누르거나 취소한다. (ok, msg, 총 응원 수)"""
+    oid = _oid(run_id)
+    if not oid:
+        return False, "기록을 찾을 수 없어요.", 0
+    collection = get_db().run_cheers
+    existing = collection.find_one({"run_id": str(oid), "user_id": user["id"]})
+    if existing:
+        collection.delete_one({"_id": existing["_id"]})
+        msg = "응원을 취소했어요."
+    else:
+        try:
+            collection.insert_one({"run_id": str(oid), "user_id": user["id"],
+                                   "nickname": user.get("nickname", ""), "created_at": _now()})
+        except DuplicateKeyError:
+            pass
+        msg = "응원을 보냈어요! 🔥"
+    clear_read_cache()
+    return True, msg, collection.count_documents({"run_id": str(oid)})
+
+
+def run_cheer_counts(run_ids: Iterable[str]) -> dict:
+    """{run_id: 응원 수}"""
+    ids = [str(i) for i in run_ids]
+    if not ids:
+        return {}
+    rows = get_db().run_cheers.aggregate([
+        {"$match": {"run_id": {"$in": ids}}},
+        {"$group": {"_id": "$run_id", "n": {"$sum": 1}}},
+    ])
+    return {row["_id"]: int(row["n"]) for row in rows}
+
+
+def run_cheers_by(run_ids: Iterable[str], user_id: str) -> set:
+    """내가 응원한 기록 id 집합."""
+    ids = [str(i) for i in run_ids]
+    if not ids:
+        return set()
+    return {row["run_id"] for row in get_db().run_cheers.find(
+        {"run_id": {"$in": ids}, "user_id": str(user_id)}, {"run_id": 1})}
+
+
+def add_run_comment(run_id, user: dict, text: str) -> tuple:
+    text = (text or "").strip()[:300]
+    oid = _oid(run_id)
+    if not oid:
+        return False, "기록을 찾을 수 없어요."
+    if not text:
+        return False, "댓글 내용을 입력해주세요."
+    if not get_db().runs.find_one({"_id": oid}, {"_id": 1}):
+        return False, "기록을 찾을 수 없어요."
+    get_db().run_comments.insert_one({
+        "run_id": str(oid), "user_id": user["id"], "nickname": user.get("nickname", ""),
+        "text": text, "created_at": _now(),
+    })
+    clear_read_cache()
+    return True, "댓글을 남겼어요."
+
+
+def list_run_comments(run_id, limit: int = 30) -> list:
+    oid = _oid(run_id)
+    if not oid:
+        return []
+    return list(get_db().run_comments.find({"run_id": str(oid)})
+                .sort("created_at", ASCENDING).limit(limit))
+
+
+def run_comment_counts(run_ids: Iterable[str]) -> dict:
+    ids = [str(i) for i in run_ids]
+    if not ids:
+        return {}
+    rows = get_db().run_comments.aggregate([
+        {"$match": {"run_id": {"$in": ids}}},
+        {"$group": {"_id": "$run_id", "n": {"$sum": 1}}},
+    ])
+    return {row["_id"]: int(row["n"]) for row in rows}
+
+
+def delete_run_comment(comment_id, user: dict) -> tuple:
+    oid = _oid(comment_id)
+    if not oid:
+        return False, "댓글을 찾을 수 없어요."
+    row = get_db().run_comments.find_one({"_id": oid})
+    if not row:
+        return False, "댓글을 찾을 수 없어요."
+    if row.get("user_id") != user["id"] and not user.get("is_admin"):
+        return False, "내 댓글만 삭제할 수 있어요."
+    get_db().run_comments.delete_one({"_id": oid})
+    clear_read_cache()
+    return True, "댓글을 삭제했어요."
+
+
+def runs_with_route(limit: int = 30, public_only: bool = True, user_id: str = "") -> list:
+    """지도에 그릴 수 있는(경로가 저장된) 기록만."""
+    query: dict = {"route_points": {"$exists": True, "$ne": []}}
+    if public_only:
+        query["public"] = True
+    if user_id:
+        query["user_id"] = str(user_id)
+    return list(get_db().runs.find(query).sort("date", DESCENDING).limit(max(1, int(limit))))
+
+
+# ---------------------------------------------------------------- 코스 공유
+def create_course(user: dict, name, area="", start_note="", description="", distance_km=None,
+                  route_points=None, elevation_gain=0, public=True, run_id="", source="manual"):
+    """코스 공유(핀 코스 또는 GPX 경로)."""
+    name = (name or "").strip()[:60]
+    if not name:
+        return False, "코스 이름을 입력해주세요.", None
+    points = _clean_route_points(route_points)
+    km = logic.to_float(distance_km, 0) or 0
+    if points:
+        km = km or round(logic.to_float(_route_km(points), 0) or 0, 2)
+    if km <= 0:
+        return False, "코스 거리(km)를 입력해주세요.", None
+    doc = {
+        "user_id": user["id"], "nickname": user.get("nickname", ""),
+        "name": name, "area": (area or user.get("department") or "")[:20],
+        "start_note": (start_note or "").strip()[:120],
+        "description": (description or "").strip()[:400],
+        "distance_km": round(min(float(km), 300.0), 2),
+        "elevation_gain": min(logic.to_int(elevation_gain, 0) or 0, 20000),
+        "route_points": points,
+        "has_route": bool(points),
+        "public": bool(public),
+        "run_id": str(run_id or ""),
+        "source": "gpx" if source == "gpx" else "manual",
+        "likes": [], "created_at": _now(),
+    }
+    res = get_db().courses.insert_one(doc)
+    clear_read_cache()
+    return True, f"코스 '{name}'을(를) 공유했어요.", str(res.inserted_id)
+
+
+def _route_km(points: list) -> float:
+    """좌표 목록의 총 거리(km) — GPX를 거치지 않은 핀 코스도 거리 계산에 쓴다."""
+    try:
+        from utils.gpx import track_distance_km
+        return track_distance_km(points)
+    except Exception:
+        return 0.0
+
+
+@_read_cached()
+def list_courses(public_only: bool = True, area: str = "", user_id: str = "", limit: int = 60) -> list:
+    query: dict = {}
+    if public_only:
+        query["public"] = True
+    if area:
+        query["area"] = area
+    if user_id:
+        query["user_id"] = str(user_id)
+    return list(get_db().courses.find(query).sort("created_at", DESCENDING).limit(max(1, int(limit))))
+
+
+def get_course(course_id):
+    oid = _oid(course_id)
+    return get_db().courses.find_one({"_id": oid}) if oid else None
+
+
+def toggle_course_like(course_id, user: dict) -> tuple:
+    oid = _oid(course_id)
+    if not oid:
+        return False, "코스를 찾을 수 없어요.", 0
+    course = get_db().courses.find_one({"_id": oid})
+    if not course:
+        return False, "코스를 찾을 수 없어요.", 0
+    likes = list(course.get("likes") or [])
+    if user["id"] in likes:
+        likes.remove(user["id"])
+        msg = "좋아요를 취소했어요."
+    else:
+        likes.append(user["id"])
+        msg = "코스에 🔥를 남겼어요!"
+    get_db().courses.update_one({"_id": oid}, {"$set": {"likes": likes}})
+    clear_read_cache()
+    return True, msg, len(likes)
+
+
+def delete_course(course_id, user: dict) -> tuple:
+    oid = _oid(course_id)
+    course = get_db().courses.find_one({"_id": oid}) if oid else None
+    if not course:
+        return False, "코스를 찾을 수 없어요."
+    if course.get("user_id") != user["id"] and not user.get("is_admin"):
+        return False, "내가 올린 코스만 삭제할 수 있어요."
+    get_db().courses.delete_one({"_id": oid})
+    clear_read_cache()
+    return True, "코스를 삭제했어요."
+
+
+def course_done_count(user_id, course_name: str) -> int:
+    """그 코스로 달린 내 기록 수('이 코스 도전' 진행도)."""
+    if not course_name:
+        return 0
+    return get_db().runs.count_documents({"user_id": str(user_id), "course": course_name})
+
+
+# ---------------------------------------------------------------- 오픈 레이스 / 챌린지
+def create_challenge(user: dict, title: str, type_key: str, starts: str = "", ends: str = "",
+                     course_name: str = "", target_km=None) -> tuple:
+    """누구나 참가할 수 있는 오픈 레이스/챌린지 방 만들기."""
+    meta = CHALLENGE_TYPE_BY_KEY.get(type_key)
+    if not meta:
+        return False, "챌린지 종류를 골라주세요.", None
+    title = (title or "").strip()[:60] or f"{meta['label']} · {logic.week_label()}"
+    today = logic.now_kst().date()
+    try:
+        start_date = logic.parse_date(starts) if starts else today
+    except Exception:
+        return False, "시작일 형식이 올바르지 않아요.", None
+    try:
+        end_date = logic.parse_date(ends) if ends else start_date + timedelta(days=meta["days"] - 1)
+    except Exception:
+        return False, "종료일 형식이 올바르지 않아요.", None
+    if end_date < start_date:
+        return False, "종료일이 시작일보다 빨라요.", None
+    if (end_date - start_date).days > 120:
+        return False, "챌린지 기간은 120일 이내로 정해주세요.", None
+    if type_key == "course_time" and not (course_name or "").strip():
+        return False, "코스 타임어택은 코스 이름이 필요해요.", None
+    doc = {
+        "title": title, "type": type_key, "label": meta["label"], "emoji": meta["emoji"],
+        "starts": start_date.isoformat(), "ends": end_date.isoformat(),
+        "course_name": (course_name or "").strip()[:60],
+        "target_km": float(target_km) if target_km else 0.0,
+        "creator_id": user["id"], "creator_name": user.get("nickname", ""),
+        "participants": [user["id"]], "closed": False, "created_at": _now(),
+    }
+    res = get_db().challenges.insert_one(doc)
+    clear_read_cache()
+    return True, f"오픈 레이스 '{title}'을(를) 열었어요. 친구들에게 알려보세요!", str(res.inserted_id)
+
+
+def get_open_challenge(challenge_id):
+    """오픈 레이스 한 건(월간 동호회 챌린지 get_challenge 와 다른 함수)."""
+    oid = _oid(challenge_id)
+    return get_db().challenges.find_one({"_id": oid}) if oid else None
+
+
+@_read_cached()
+def list_challenges(include_closed: bool = True, limit: int = 30, user_id: str = "") -> list:
+    today = logic.today_kst()
+    query: dict = {}
+    if not include_closed:
+        query["ends"] = {"$gte": today}
+    if user_id:
+        query["participants"] = str(user_id)
+    return list(get_db().challenges.find(query).sort("created_at", DESCENDING).limit(max(1, int(limit))))
+
+
+def join_challenge(challenge_id, user: dict) -> tuple:
+    oid = _oid(challenge_id)
+    ch = get_db().challenges.find_one({"_id": oid}) if oid else None
+    if not ch:
+        return False, "챌린지를 찾을 수 없어요."
+    participants = list(ch.get("participants") or [])
+    if user["id"] in participants:
+        return False, "이미 참가 중이에요."
+    if len(participants) >= CHALLENGE_MAX_PARTICIPANTS:
+        return False, "참가 인원이 가득 찼어요."
+    if ch.get("closed"):
+        return False, "이미 끝난 챌린지예요."
+    participants.append(user["id"])
+    get_db().challenges.update_one({"_id": oid}, {"$set": {"participants": participants}})
+    clear_read_cache()
+    return True, f"'{ch['title']}'에 참가했어요! 기록이 자동으로 집계돼요."
+
+
+def leave_challenge(challenge_id, user: dict) -> tuple:
+    oid = _oid(challenge_id)
+    ch = get_db().challenges.find_one({"_id": oid}) if oid else None
+    if not ch:
+        return False, "챌린지를 찾을 수 없어요."
+    participants = [p for p in (ch.get("participants") or []) if p != user["id"]]
+    get_db().challenges.update_one({"_id": oid}, {"$set": {"participants": participants}})
+    clear_read_cache()
+    return True, "챌린지에서 나왔어요."
+
+
+def close_challenge(challenge_id, user: dict) -> tuple:
+    oid = _oid(challenge_id)
+    ch = get_db().challenges.find_one({"_id": oid}) if oid else None
+    if not ch:
+        return False, "챌린지를 찾을 수 없어요."
+    if ch.get("creator_id") != user["id"] and not user.get("is_admin"):
+        return False, "방장만 마감할 수 있어요."
+    get_db().challenges.update_one({"_id": oid}, {"$set": {"closed": True, "closed_at": _now()}})
+    clear_read_cache()
+    return True, "챌린지를 마감했어요."
+
+
+def delete_challenge(challenge_id, user: dict) -> tuple:
+    oid = _oid(challenge_id)
+    ch = get_db().challenges.find_one({"_id": oid}) if oid else None
+    if not ch:
+        return False, "챌린지를 찾을 수 없어요."
+    if ch.get("creator_id") != user["id"] and not user.get("is_admin"):
+        return False, "방장만 삭제할 수 있어요."
+    get_db().challenges.delete_one({"_id": oid})
+    clear_read_cache()
+    return True, "챌린지를 삭제했어요."
+
+
+def challenge_state(ch: dict) -> dict:
+    """진행 상태(예정/진행중/마감)와 남은 날."""
+    today = logic.today_kst()
+    starts, ends = ch.get("starts", ""), ch.get("ends", "")
+    if ch.get("closed"):
+        state, label = "closed", "마감"
+    elif starts and today < starts:
+        state, label = "upcoming", "시작 전"
+    elif ends and today > ends:
+        state, label = "ended", "종료"
+    else:
+        state, label = "live", "진행 중"
+    days_left = logic.dday_days(ends) if ends else None
+    return {"state": state, "label": label, "days_left": days_left}
+
+
+def challenge_leaderboard(ch: dict, limit: int = 50) -> list:
+    """기간 안 기록으로 실시간 순위표를 만든다.
+
+    - 거리 대결: 기간 내 누적 km (많을수록 상위)
+    - 5K/10K 기록 대결: 기간 내 해당 거리 이상 기록의 페이스로 환산한 기록(빠를수록 상위)
+    - 코스 타임어택: 같은 코스 기록의 소요 시간(빠를수록 상위)
+    """
+    if not ch:
+        return []
+    type_key = ch.get("type", "weekly_km")
+    participants = [str(p) for p in (ch.get("participants") or [])]
+    if not participants:
+        return []
+    starts, ends = ch.get("starts", ""), ch.get("ends", "")
+    query = {"user_id": {"$in": participants}}
+    if starts or ends:
+        query["date"] = {}
+        if starts:
+            query["date"]["$gte"] = starts
+        if ends:
+            query["date"]["$lte"] = ends
+    runs = list(get_db().runs.find(query))
+    people = list(get_db().users.find(
+        {"_id": {"$in": [o for o in (_oid(p) for p in participants) if o]}},
+        {"nickname": 1, "department": 1}))
+    names = {str(u["_id"]): u.get("nickname", "") for u in people}
+    depts = {str(u["_id"]): u.get("department", "") for u in people}
+
+    rows: dict = {}
+    for run in runs:
+        uid = str(run.get("user_id"))
+        km = logic.to_float(run.get("distance_km"), 0) or 0
+        pace = logic.to_float(run.get("pace_sec"))
+        dur = logic.to_int(run.get("duration_sec"), 0) or 0
+        row = rows.setdefault(uid, {"user_id": uid, "nickname": names.get(uid, run.get("nickname", "")),
+                                    "department": depts.get(uid, run.get("department", "")),
+                                    "km": 0.0, "runs": 0, "time_sec": None, "label": ""})
+        row["km"] += km
+        row["runs"] += 1
+        if type_key in ("best5k", "best10k"):
+            need = 4.5 if type_key == "best5k" else 9.0
+            target = 5.0 if type_key == "best5k" else 10.0
+            if km >= need and pace:
+                est = int(round(pace * target))
+                if row["time_sec"] is None or est < row["time_sec"]:
+                    row["time_sec"] = est
+        elif type_key == "course_time":
+            if (run.get("course") or "").strip() != ch.get("course_name"):
+                continue
+            if dur > 0 and (row["time_sec"] is None or dur < row["time_sec"]):
+                row["time_sec"] = dur
+
+    out = []
+    for row in rows.values():
+        row["km"] = round(row["km"], 1)
+        if type_key in ("weekly_km", "monthly_km"):
+            row["value"] = row["km"]
+            row["label"] = f"{logic.fmt_km(row['km'])}km"
+        else:
+            if row["time_sec"] is None:
+                continue
+            row["value"] = row["time_sec"]
+            row["label"] = logic.fmt_record_time(row["time_sec"])
+        out.append(row)
+    if type_key in ("weekly_km", "monthly_km"):
+        out.sort(key=lambda r: (-r["value"], -r["runs"]))
+    else:
+        out.sort(key=lambda r: (r["value"], r["km"] * -1))
+    for idx, row in enumerate(out, start=1):
+        row["rank"] = idx
+        if type_key == "course_time" and row.get("time_sec"):
+            row["sub"] = logic.fmt_pace(int(row["time_sec"] / max(0.1, ch.get("target_km") or 1)))
+        else:
+            row["sub"] = f"{row['runs']}회"
+    return out[:max(1, int(limit))]
+
+
+# ---------------------------------------------------------------- 목표 대회 (AI 코치)
+def get_goal(user_id) -> Optional[dict]:
+    """회원이 정한 목표 대회 {name, distance, date}."""
+    oid = _oid(user_id)
+    if not oid:
+        return None
+    user = get_db().users.find_one({"_id": oid}, {"goal": 1})
+    goal = (user or {}).get("goal") or None
+    if not goal or not goal.get("date") or not goal.get("distance"):
+        return None
+    return goal
+
+
+def set_goal(user_id, name: str, distance: str, date_str: str) -> tuple:
+    if distance not in HOF_KM:
+        return False, "종목(5K/10K/하프/풀)을 골라주세요."
+    try:
+        day = logic.parse_date(date_str)
+    except Exception:
+        return False, "대회 날짜 형식이 올바르지 않아요."
+    if day < logic.now_kst().date():
+        return False, "지난 날짜는 목표로 정할 수 없어요."
+    oid = _oid(user_id)
+    if not oid:
+        return False, "회원을 찾을 수 없어요."
+    get_db().users.update_one({"_id": oid}, {"$set": {
+        "goal": {"name": (name or HOF_LABELS[distance]).strip()[:60],
+                 "distance": distance, "date": day.isoformat(), "set_at": _now()}}})
+    clear_read_cache()
+    return True, f"목표를 '{name or HOF_LABELS[distance]}'({day.isoformat()})로 잡았어요. 로드맵을 만들었어요."
+
+
+def clear_goal(user_id) -> tuple:
+    oid = _oid(user_id)
+    if not oid:
+        return False, "회원을 찾을 수 없어요."
+    get_db().users.update_one({"_id": oid}, {"$unset": {"goal": ""}})
+    clear_read_cache()
+    return True, "목표 대회를 지웠어요."
+
+
+def joined_goal_candidates(user_id) -> list:
+    """대회 일정에서 '참가'한 다가오는 대회 — AI 코치 목표 후보."""
+    try:
+        upcoming = upcoming_marathons(limit=20)
+    except Exception:
+        return []
+    out = []
+    for marathon in upcoming:
+        joined, _count = marathon_joined(marathon, user_id)
+        if joined:
+            out.append(marathon)
+    return out

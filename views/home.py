@@ -1,10 +1,10 @@
 # -*- coding: utf-8 -*-
-"""홈 대시보드: 챌린지 현황, 출석, 오늘의 미션, 라이벌, MVP, 공지, 최근 활동."""
+"""홈 대시보드: AI 코치 요약, 챌린지 현황, 출석, 오늘의 미션, 라이벌, MVP, 공지, 최근 활동."""
 import datetime as dt
 
 import streamlit as st
 
-from utils import db, logic, ui
+from utils import coach, db, logic, ui
 from utils.constants import COURSES, MISSION_BY_ID, course_map_url
 from utils.flash import flash
 
@@ -141,6 +141,37 @@ def render(user: dict):
             st.session_state["page"] = "runs"
             st.rerun()
 
+    # ---- AI 코치 요약 (컨디션·오늘의 추천·D-day) ----
+    my_runs = list(reversed(db.my_runs(uid, limit=120)))
+    goal = db.get_goal(uid)
+    condition = coach.weekly_condition(my_runs, goal=goal)
+    recommendation = coach.today_recommendation(my_runs, goal)
+    road = coach.race_roadmap(goal, runs=my_runs) if goal else {"ok": False}
+    dday = (f'<span class="sj-chip coral">🎯 D-{road["days_left"]}</span>' if road.get("ok") else "")
+    ui.md(f"""
+<div class="sj-card" style="border-color:rgba(56,225,255,.3);background:linear-gradient(135deg,rgba(56,225,255,.09),rgba(19,26,30,.96))">
+  <div class="sj-row">
+    <div>
+      <div class="sj-muted" style="font-size:11px">🤖 AI 코치 · 이번 주 컨디션 {condition['score']}/100</div>
+      <div style="font-weight:900;font-size:15.5px;margin-top:3px">{ui.esc(recommendation.get('title',''))}</div>
+      <div class="sj-muted" style="font-size:11.5px">{ui.esc(recommendation.get('detail',''))}</div>
+    </div>
+    <div style="display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end">
+      {dday}<span class="sj-chip">{ui.esc(condition.get('label',''))}</span>
+    </div>
+  </div>
+</div>
+""")
+    hc1, hc2 = st.columns(2)
+    with hc1:
+        if st.button("🤖 AI 코치 자세히", key="home_coach", type="primary", use_container_width=True):
+            st.session_state["page"] = "coach"
+            st.rerun()
+    with hc2:
+        if st.button("🗺️ 코스 지도", key="home_courses", use_container_width=True):
+            st.session_state["page"] = "courses"
+            st.rerun()
+
     ui.md(ui.stats([
         ("이번 달", f'{logic.fmt_km(month_km)}<span style="font-size:12px"> km</span>', f'전체 {logic.fmt_km(totals["total_km"])}km'),
         ("최고 페이스", f'{logic.fmt_pace(totals["best_pace_sec"])}', "3km 이상 기준"),
@@ -156,11 +187,11 @@ def render(user: dict):
             st.session_state["page"] = "runs"
             st.rerun()
 
-    # ---- 동호회 합산 챌린지 ----
+    # ---- 전체 합산 챌린지 ----
     cp = summary["challenge_progress"]
     days_left = (logic.parse_date(summary["challenge"]["month"] + "-01") + dt.timedelta(days=32)).replace(day=1) - logic.now_kst().date()
     ui.md(ui.section(
-        "🏁 동호회 합산 챌린지",
+        "🏁 전체 합산 챌린지",
         f'{logic.month_label(summary["challenge"]["month"])} · 목표 {logic.fmt_km(cp["target"])}km',
         right=f'<span class="sj-chip {"volt" if cp["done"] else "gold"}">{cp["pct"]:.1f}%</span>'))
     ui.md(ui.progress(cp["ratio"], f'현재 {logic.fmt_km(cp["total"])}km',
@@ -172,7 +203,7 @@ def render(user: dict):
     # ---- 개인 레이스 트랙 (관리자 설정으로 숨길 수 있어요) ----
     feats = db.get_features()
     if feats.get("race", True):
-        ui.md(ui.section("🏇 이번 달 개인 레이스", "부서 대항 대신 개인 누적 거리 순위 · 1위가 결승선",
+        ui.md(ui.section("🏇 이번 달 개인 레이스", "지역 대항 대신 개인 누적 거리 순위 · 1위가 결승선",
                          right='<span class="sj-chip volt">TOP 10</span>'))
         ui.md(f'<div class="sj-card">{ui.race_track(db.ranking_month_distance(limit=10), uid)}</div>')
 
@@ -240,9 +271,25 @@ def render(user: dict):
                 st.markdown(ui.esc(n.get("body", "")))
                 st.caption(f'{n.get("created_by_name","")} · {n["created_at"].strftime("%m/%d %H:%M")}')
 
+    # ---- 오픈 레이스 바로가기 ----
+    live = [c for c in db.list_challenges(include_closed=False, limit=6)
+            if db.challenge_state(c)["state"] == "live"]
+    if live:
+        ch = live[0]
+        rows = db.challenge_leaderboard(ch, limit=3)
+        ui.md(ui.section("🏁 진행 중인 오픈 레이스", f"{len(live)}개 열려 있어요",
+                         right='<span class="sj-chip coral">LIVE</span>'))
+        ui.md(ui.challenge_card(ch, db.challenge_state(ch),
+                                joined=uid in (ch.get("participants") or []), rows=rows,
+                                is_owner=ch.get("creator_id") == uid))
+        if st.button("🏁 오픈 레이스 참가 · 순위 보기", key="home_open_race", use_container_width=True):
+            st.session_state["page"] = "club"
+            st.session_state["club_section"] = "race"
+            st.rerun()
+
     # ---- 오늘의 추천 코스 ----
     course = COURSES[logic.now_kst().toordinal() % len(COURSES)]
-    ui.md(ui.section("🗺️ 오늘의 추천 코스", "수원 · 오산 · 동탄"))
+    ui.md(ui.section("🗺️ 오늘의 추천 코스", "지역별 검증 코스 · 코스 지도에서 더 보기"))
     ui.md(f"""
 <div class="sj-card">
   <div class="sj-row">
