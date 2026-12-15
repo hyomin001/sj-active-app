@@ -80,12 +80,16 @@ def test_every_department_has_icon_and_color():
 
 
 def test_every_region_has_icon_and_color():
-    """v3.0.0 기본 소속인 지역/크루도 이모지·색이 빠짐없이 있어야 한다."""
-    assert len(REGIONS) >= 8 and REGIONS[-1] == "기타"
+    """기본 소속인 전국 시·도(+기존 크루)도 이모지·색이 빠짐없이 있어야 한다."""
+    from utils.constants import LEGACY_REGIONS, PROVINCES
+
+    assert PROVINCES[-1] == "해외/기타" and len(PROVINCES) == 18
+    assert REGIONS[:len(PROVINCES)] == PROVINCES
+    assert set(LEGACY_REGIONS) <= set(REGIONS)
     assert len(REGIONS) == len(set(REGIONS))
     for region in REGIONS:
-        assert dept_icon(region) != "🏃" or region == "기타", f"{region} 전용 이모지 없음"
-        assert dept_color(region) != "#FF7A8A" or region == "기타", f"{region} 전용 색 없음"
+        assert dept_icon(region) != "🏃", f"{region} 전용 이모지 없음"
+        assert dept_color(region) != "#FF7A8A", f"{region} 전용 색 없음"
 
 
 def test_icon_and_color_fallback_for_unknown_department():
@@ -120,18 +124,23 @@ def test_change_department_accepts_region_legacy_and_free_text():
 
 
 def test_signup_dropdown_lists_regions_and_manual_input():
-    """회원가입 화면의 소속 드롭다운이 지역/크루 + '직접 입력'을 그대로 보여줘야 한다."""
+    """회원가입 화면의 소속 드롭다운이 전국 시·도 + 기존 크루 + '직접 입력'을 그대로 보여줘야 한다."""
     from streamlit.testing.v1 import AppTest
+
+    from utils.constants import region_choices
 
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=90)
     at.run()
     assert not at.exception, at.exception
 
     dept_boxes = [s for s in at.selectbox if "지역" in (s.label or "")]
-    assert dept_boxes, "회원가입 지역/크루 드롭다운을 찾지 못함"
+    assert dept_boxes, "회원가입 지역 드롭다운을 찾지 못함"
     options = list(dept_boxes[0].options)
-    assert options == REGIONS + ["직접 입력"]
-    assert options[-2] == "기타" and options[-1] == "직접 입력"
+    assert options == region_choices()
+    assert options[-1] == "직접 입력"
+    for province in ("서울", "경기", "인천", "강원", "충북", "충남", "대전", "세종",
+                     "전북", "전남", "광주", "경북", "경남", "대구", "울산", "부산", "제주"):
+        assert province in options, f"{province} 누락"
     assert "수원 러너" in options and "직장인 크루" in options
     # 삼지전자 부서 목록은 더 이상 가입 화면에 강제되지 않는다
     assert "신호처리팀" not in options and "SW팀" not in options

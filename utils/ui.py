@@ -12,6 +12,7 @@ import html
 import streamlit as st
 
 from utils import loading, logic
+from utils.constants import area_label
 
 VOLT = "#B6FF3B"
 CYAN = "#38E1FF"
@@ -1016,15 +1017,18 @@ def run_feed_card(run: dict, cheer_count: int = 0, comment_count: int = 0, cheer
 
 
 def course_card(course: dict, liked: bool = False, is_me: bool = False) -> str:
-    """코스 지도 피드 카드."""
+    """코스 지도 피드 카드 — 지역 배지 · 거리 · 고도/난이도 · 작성자."""
     course = course or {}
     likes = len(course.get("likes") or [])
     elev = course.get("elevation_gain") or 0
-    chips = [_chip(f"📍 {esc(course.get('area') or '지역 미정')}")]
+    area = area_label(course.get("area"))
+    difficulty = logic.difficulty_of(course.get("distance_km"), elev)
+    chips = [_chip(f"📍 {esc(area)}")]
     if course.get("has_route"):
         chips.append(_chip("🗺️ GPX 경로", "cyan"))
     if elev:
         chips.append(_chip(f"⛰ +{int(elev)}m"))
+        chips.append(_chip(f"{difficulty['emoji']} {esc(difficulty['label'])}", difficulty["cls"]))
     if is_me:
         chips.append(_chip("내 코스", "volt"))
     desc = esc(course.get("description") or "")
@@ -1041,6 +1045,42 @@ def course_card(course: dict, liked: bool = False, is_me: bool = False) -> str:
   <div class="sj-row" style="margin-top:9px">
     <div style="display:flex;gap:5px;flex-wrap:wrap">{''.join(chips)}</div>
     <div style="font-size:11.5px;color:#9FB0A5">{'🔥' if liked else '🤍'} {likes}</div>
+  </div>
+</div>
+"""
+
+
+def gpx_record_card(run: dict, is_me: bool = False) -> str:
+    """러너들의 공개 GPX 기록 카드 — 지역 배지 · 거리 · 고도/난이도 · 작성자."""
+    run = run or {}
+    elev = run.get("elevation_gain") or 0
+    area = area_label(run.get("area") or run.get("department"))
+    difficulty = logic.difficulty_of(run.get("distance_km"), elev)
+    chips = [_chip(f"📍 {esc(area)}", "cyan")]
+    if elev:
+        chips.append(_chip(f"⛰ +{int(elev)}m"))
+        chips.append(_chip(f"{difficulty['emoji']} {esc(difficulty['label'])}", difficulty["cls"]))
+    if is_me:
+        chips.append(_chip("내 기록", "volt"))
+    memo = esc(run.get("memo") or "")
+    return f"""
+<div class="sj-card">
+  <div class="sj-row" style="align-items:flex-start">
+    <div style="display:flex;gap:9px;align-items:center;min-width:0">
+      {avatar(run.get('nickname', '러너'))}
+      <div style="min-width:0">
+        <div style="font-weight:900;font-size:13.5px">{esc(run.get('course') or '자유 코스')}</div>
+        <div class="sj-muted" style="font-size:11px">{esc(run.get('nickname','러너'))} · {esc(str(run.get('date',''))[5:])}</div>
+      </div>
+    </div>
+    <div style="text-align:right;flex:0 0 auto">
+      <div style="font-weight:900;font-size:17px">{logic.fmt_km(run.get('distance_km'))}<span style="font-size:11px">km</span></div>
+      <div class="sj-muted" style="font-size:11px">{logic.fmt_pace(run.get('pace_sec'))}/km</div>
+    </div>
+  </div>
+  {'<div style="font-size:12px;color:#C9D3CD;margin-top:6px">' + memo + '</div>' if memo else ''}
+  <div class="sj-row" style="margin-top:9px">
+    <div style="display:flex;gap:5px;flex-wrap:wrap">{''.join(chips)}</div>
   </div>
 </div>
 """

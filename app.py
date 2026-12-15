@@ -10,7 +10,7 @@ import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
 from utils import db, logic, session, ui
-from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, REGIONS, SECURITY_QUESTIONS
+from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS
 from utils.flash import flash, show_flashes
 
 st.set_page_config(page_title="RunDay · 오픈 러닝 플랫폼", page_icon="🏃",
@@ -85,11 +85,12 @@ def _auth_screen():
                 su_pw = st.text_input("비밀번호", type="password", key="su_pw")
             with c2:
                 su_pw2 = st.text_input("비밀번호 확인", type="password", key="su_pw2")
-            su_dept = st.selectbox("지역 / 크루", REGIONS + ["직접 입력"], key="su_dept",
-                                   help="수원 러너, 직장인 크루처럼 자유롭게 골라 주세요. 목록에 없으면 직접 입력!")
+            su_dept = st.selectbox("지역 (시·도) / 크루", region_choices(), key="su_dept",
+                                   help="서울·경기·부산… 전국 시·도에서 고르면 지역별 코스·레이스에서 함께 보여요. "
+                                        "예전 크루 이름도 그대로 고를 수 있고, 목록에 없으면 '직접 입력'을 골라 주세요.")
             su_dept_custom = ""
             if su_dept == "직접 입력":
-                su_dept_custom = st.text_input("지역 / 크루 직접 입력", placeholder="예: 화성 러너", key="su_dept_custom")
+                su_dept_custom = st.text_input("지역 직접 입력", placeholder="예: 화성시 매교동", key="su_dept_custom")
             su_code = st.text_input("초대코드 (선택)", placeholder="비공개 모드일 때만 필요해요", key="su_code") if _invite_on else ""
             su_q = st.selectbox("비밀번호 찾기 질문", SECURITY_QUESTIONS, key="su_q")
             su_a = st.text_input("질문 답변", placeholder="대소문자 구분 없이 확인해요", key="su_a")

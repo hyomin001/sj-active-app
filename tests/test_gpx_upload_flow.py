@@ -267,7 +267,9 @@ def test_run_save_from_upload_keeps_route_elevation_and_coach(monkeypatch, user)
 def test_course_share_from_upload_reaches_map(monkeypatch, user):
     """GPX를 올려 코스를 공유하면 코스 지도 피드에 경로와 함께 나타나야 한다."""
     at = _app_with_upload(monkeypatch, "2026-경기마라톤-하프코스.gpx", "courses", user)
-    at.text_input[0].set_value("경기마라톤 하프코스")
+    # 코스 지도 탭 맨 위에 검색창이 생겨 인덱스 대신 라벨로 폼 입력칸을 찾는다
+    name_box = next(t for t in at.text_input if (t.label or "") == "코스 이름")
+    name_box.set_value("경기마라톤 하프코스")
     assert _click(at, "코스 공유하기"), "코스 공유 버튼을 찾지 못함"
     at.run()
     assert not at.exception, _error_detail(at)

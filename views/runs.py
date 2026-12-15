@@ -75,6 +75,74 @@ def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: 
         st.caption(f'내 순위: {mine["rank"]}위')
 
 
+# ---------------------------------------------------------------- 내 기록 수정·삭제
+def _edit_time_of(run: dict) -> dt.time:
+    """기록에 저장된 출발 시각('19:30') → time. 값이 이상하면 19:00."""
+    try:
+        return dt.time.fromisoformat(str(run.get("run_time") or "19:00"))
+    except ValueError:
+        return dt.time(19, 0)
+
+
+def _run_edit_form(user: dict, run: dict, key_prefix: str) -> bool:
+    """내가 올린 기록 수정 폼 — 날짜·거리·시간·코스·메모·지도 공개.
+
+    저장하면 페이스가 다시 계산되고 EXP·포인트도 새 거리로 재정산된다(db.update_run).
+    버튼을 부른 화면(feed / mine)마다 key_prefix를 달리해 폼이 서로 간섭하지 않게 한다.
+    """
+    rid = str(run["_id"])
+    dur = int(run.get("duration_sec") or 0)
+    hours, rem = divmod(dur, 3600)
+    minutes, seconds = divmod(rem, 60)
+    today = logic.now_kst().date()
+    try:
+        run_date = min(logic.parse_date(run.get("date")), today)
+    except Exception:
+        run_date = today
+    with st.form(f"{key_prefix}_edit_form_{rid}"):
+        d1, d2 = st.columns(2)
+        new_date = d1.date_input("날짜", value=run_date, max_value=today, format="YYYY-MM-DD",
+                                 key=f"{key_prefix}_date_{rid}")
+        new_time = d2.time_input("출발 시각", value=_edit_time_of(run), step=300,
+                                 key=f"{key_prefix}_time_{rid}")
+        k1, k2 = st.columns([1.2, 1])
+        new_km = k1.number_input("거리 (km)", min_value=0.1, max_value=200.0,
+                                 value=float(run.get("distance_km") or 0.1), step=0.1,
+                                 format="%.1f", key=f"{key_prefix}_km_{rid}")
+        with k2:
+            st.caption(f'지금 페이스 {logic.fmt_pace(run.get("pace_sec"))}/km · 저장하면 다시 계산돼요')
+        h1, h2, h3 = st.columns(3)
+        new_h = h1.number_input("시", min_value=0, max_value=23, value=int(hours), step=1,
+                                key=f"{key_prefix}_h_{rid}")
+        new_m = h2.number_input("분", min_value=0, max_value=59, value=int(minutes), step=1,
+                                key=f"{key_prefix}_m_{rid}")
+        new_s = h3.number_input("초", min_value=0, max_value=59, value=int(seconds), step=5,
+                                key=f"{key_prefix}_s_{rid}")
+        c1, c2 = st.columns(2)
+        new_course = c1.text_input("코스", value=run.get("course") or "",
+                                   key=f"{key_prefix}_course_{rid}")
+        new_memo = c2.text_input("한 줄 메모", value=run.get("memo") or "", max_chars=100,
+                                 key=f"{key_prefix}_memo_{rid}")
+        new_public = st.checkbox("🌍 지도에 경로 공개", value=bool(run.get("public")),
+                                 key=f"{key_prefix}_public_{rid}",
+                                 help="켜면 코스 지도의 '러너들의 GPX 기록'에도 이 기록이 보여요.")
+        submitted = st.form_submit_button("✏️ 수정 저장", type="primary", use_container_width=True)
+    if not submitted:
+        return False
+    with st.spinner("기록을 수정하고 페이스를 다시 계산하고 있어요..."):
+        ok, msg = db.update_run(
+            rid, user, new_date=new_date.isoformat(),
+            distance_km=new_km, duration_sec=logic.parse_hms(new_h, new_m, new_s),
+            course=new_course, memo=new_memo, run_time=new_time.strftime("%H:%M"),
+            public=new_public)
+    flash(msg, "success" if ok else "error")
+    if ok:
+        st.session_state.pop("edit_run_feed", None)
+        st.session_state.pop("edit_run_mine", None)
+        st.rerun()
+    return ok
+
+
 # ---------------------------------------------------------------- AI 코치 즉시 피드백
 def _last_run_feedback(user: dict) -> None:
     rid = st.session_state.get("last_run_id")
@@ -240,7 +308,7 @@ def _feed_tab(user: dict):
         points = db.route_points_of(run)
         ui.md(ui.run_feed_card(run, cheers.get(rid, 0), comments.get(rid, 0), rid in my_cheers,
                                is_me=is_me, type_info=type_info, has_route=bool(points)))
-        c1, c2, c3 = st.columns(3)
+        c1, c2, c3, c4 = st.columns(4)
         with c1:
             label = f"🔥 응원 {cheers.get(rid, 0)}"
             if st.button(label, key=f"cheer_{rid}", use_container_width=True,
@@ -264,6 +332,15 @@ def _feed_tab(user: dict):
                     st.session_state["preset_course"] = run.get("course")
                     st.session_state["page"] = "runs"
                     st.rerun()
+        with c4:
+            if is_me:
+                if st.button("✏️ 수정", key=f"edit_toggle_{rid}", use_container_width=True,
+                             type="primary" if st.session_state.get("edit_run_feed") == rid else "secondary"):
+                    current = st.session_state.get("edit_run_feed")
+                    st.session_state["edit_run_feed"] = None if current == rid else rid
+                    st.rerun()
+        if is_me and st.session_state.get("edit_run_feed") == rid:
+            _run_edit_form(user, run, "feed")
         if st.session_state.get("open_map") == rid and points:
             mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "러닝"}],
                                             height=280), height=280)
@@ -379,10 +456,14 @@ def render(user: dict):
             _feed_tab(user)
 
     with tab_mine:
-        ui.md(ui.section("나의 러닝 카드", "1080×1920 PNG · 페이스별 5가지 테마"))
+        ui.md(ui.section("나의 러닝 카드 · 기록 관리", "내 기록은 ✏️ 수정 · 🗑 삭제 · 🃏 카드로 저장",
+                         right='<span class="sj-chip volt">1080×1920 PNG</span>'))
         runs = db.my_runs(uid, limit=300)[:60]
         _card_maker(user, runs[:40])
         st.write("")
+        ui.md(ui.section("내 기록 목록", "수정하면 페이스·EXP가 다시 계산되고, 삭제하면 그 기록의 EXP를 돌려받지 않아요"))
+        if runs:
+            st.caption("내가 올린 기록만 수정·삭제할 수 있어요(다른 러너 기록은 서버에서도 막혀 있어요).")
         if not runs:
             ui.md(ui.empty("👟", "아직 기록이 없어요. 첫 1km를 남겨보세요!"))
         else:
@@ -402,11 +483,21 @@ def render(user: dict):
     <div class="m">{ui.esc(r.get('course') or '자유 코스')}{(' · ' + ui.esc(r['memo'])) if r.get('memo') else ''}</div>
   </div>
 </div>""")
-                        if st.button("🗑 삭제", key=f"delrun_{r['_id']}"):
-                            with st.spinner("기록을 삭제하고 있어요..."):
-                                ok, msg = db.delete_run(uid, str(r["_id"]))
-                            flash(msg, "success" if ok else "error")
-                            st.rerun()
+                        ec1, ec2 = st.columns(2)
+                        with ec1:
+                            if st.button("✏️ 수정", key=f"editm_{r['_id']}", use_container_width=True,
+                                         type="primary" if st.session_state.get("edit_run_mine") == str(r["_id"]) else "secondary"):
+                                current = st.session_state.get("edit_run_mine")
+                                st.session_state["edit_run_mine"] = None if current == str(r["_id"]) else str(r["_id"])
+                                st.rerun()
+                        with ec2:
+                            if st.button("🗑 삭제", key=f"delrun_{r['_id']}", use_container_width=True):
+                                with st.spinner("기록을 삭제하고 있어요..."):
+                                    ok, msg = db.delete_run(uid, str(r["_id"]))
+                                flash(msg, "success" if ok else "error")
+                                st.rerun()
+                        if st.session_state.get("edit_run_mine") == str(r["_id"]):
+                            _run_edit_form(user, r, "mine")
 
     with tab_heat:
         ui.md(_heatmap(db.heatmap_days(uid, 14)))

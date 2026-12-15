@@ -10,7 +10,9 @@ from utils.constants import (
     BADGE_CATEGORIES,
     CHALLENGE_TYPES,
     COURSES,
+    PROVINCES,
     course_map_url,
+    province_matches,
 )
 from utils.flash import flash
 
@@ -267,9 +269,11 @@ def _badge_tab(user: dict, prog: dict):
 
 # ---------------------------------------------------------------- 코스
 def _course_tab(user: dict):
-    ui.md(ui.section("🗺️ 번개 코스 추천", "수원(집) · 오산(회사) 근처 검증 코스"))
-    area = st.radio("지역", ["전체", "수원", "오산", "동탄"], horizontal=True, key="course_area")
-    courses = [c for c in COURSES if area == "전체" or c["area"] == area]
+    ui.md(ui.section("🗺️ 번개 코스 추천", "전국 시·도의 검증 코스 · 지도는 코스 지도 탭에서"))
+    province = st.selectbox("지역 (시·도)", ["전체"] + PROVINCES, key="club_course_province")
+    courses = [c for c in COURSES if province_matches(c["area"], province)]
+    if not courses:
+        ui.md(ui.empty("📍", "이 시·도에 등록된 추천 코스는 아직 없어요. 코스 지도에서 직접 공유해보세요!"))
     for c in sorted(courses, key=lambda x: x["km"]):
         level_cls = {"쉬움": "volt", "보통": "gold", "어려움": "coral"}.get(c["level"], "")
         ui.md(f"""

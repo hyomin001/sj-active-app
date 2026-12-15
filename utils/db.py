@@ -1032,16 +1032,15 @@ def admin_list_runs(admin: dict, keyword: str = "", user_id: str = "",
         return []
 
 
-def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, new_date=None,
-                     course=None, memo=None, run_time=None):
-    """관리자가 회원의 운동 기록을 수정한다. 페이스를 다시 계산하고 EXP·포인트도 재정산한다."""
-    if not (admin or {}).get("is_admin"):
-        return False, "관리자만 기록을 수정할 수 있어요."
+def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None, new_date=None,
+                   course=None, memo=None, run_time=None, public=None, area=None):
+    """기록 수정 공통 처리 — 본인/관리자 검증은 호출부에서 한다.
+
+    거리·시간이 바뀌면 페이스를 다시 계산하고 그 기록으로 받은 EXP·포인트도 새 거리 기준으로
+    맞춘다. 지도 공개(public)·지역(area)도 함께 바꿀 수 있다. (ok, msg)를 돌려준다.
+    """
     db = get_db()
-    oid = _oid(run_id)
-    run = db.runs.find_one({"_id": oid}) if oid else None
-    if not run:
-        return False, "기록을 찾을 수 없어요."
+    oid = run["_id"]
 
     km = logic.to_float(run.get("distance_km"), 0) or 0
     if distance_km is not None:
@@ -1076,7 +1075,7 @@ def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, n
     pace = logic.calc_pace(dur, km)
     changes = {
         "date": date_str, "distance_km": round(km, 3), "duration_sec": dur, "pace_sec": pace,
-        "edited_at": _now(), "edited_by": admin.get("nickname", ""),
+        "edited_at": _now(), "edited_by": (editor or {}).get("nickname", ""),
     }
     if course is not None:
         changes["course"] = str(course).strip()[:60]
@@ -1084,6 +1083,10 @@ def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, n
         changes["memo"] = str(memo).strip()[:300]
     if run_time is not None:
         changes["run_time"] = str(run_time)[:5]
+    if public is not None:
+        changes["public"] = bool(public)
+    if area is not None:
+        changes["area"] = str(area).strip()[:20]
     db.runs.update_one({"_id": oid}, {"$set": changes})
 
     # 거리가 바뀌면 그 기록으로 지급된 EXP·포인트를 새 거리 기준으로 다시 맞춘다
@@ -1102,10 +1105,54 @@ def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, n
                 "points": max(0, int(user.get("points", 0) or 0) + diff_point),
             }})
     tail = f' · 페이스 {logic.fmt_pace(pace)}/km'
+    if public is not None:
+        tail += " · 지도 공개 ON" if public else " · 지도 비공개"
     clear_read_cache()
     if diff_exp or diff_point:
         tail += f" · EXP·포인트 {diff_exp:+d}/{diff_point:+d} 재정산"
     return True, "기록을 수정했어요" + tail
+
+
+def update_run(run_id, user: dict, distance_km=None, duration_sec=None, new_date=None,
+               course=None, memo=None, run_time=None, public=None, area=None):
+    """내가 올린 러닝 기록을 직접 수정한다.
+
+    본인 기록만 고칠 수 있다(username·user_id 일치 검증, 관리자는 예외).
+    거리·시간을 바꾸면 페이스를 다시 계산하고 EXP·포인트를 재정산하며,
+    메모·코스·출발 시각·지도 공개 여부도 함께 바꿀 수 있다.
+    """
+    oid = _oid(run_id)
+    run = get_db().runs.find_one({"_id": oid}) if oid else None
+    if not run:
+        return False, "기록을 찾을 수 없어요."
+    if not _is_run_owner(run, user):
+        return False, "내가 올린 기록만 수정할 수 있어요."
+    return _run_edit_core(run, user, distance_km=distance_km, duration_sec=duration_sec,
+                          new_date=new_date, course=course, memo=memo, run_time=run_time,
+                          public=public, area=area)
+
+
+def _is_run_owner(run: dict, user: dict) -> bool:
+    """기록 작성자 본인인지(관리자는 예외). 남의 기록 수정·삭제를 막는 단일 검증 지점."""
+    if not run or not user:
+        return False
+    if str(run.get("user_id") or "") == str(user.get("id") or ""):
+        return True
+    return bool((user or {}).get("is_admin"))
+
+
+def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, new_date=None,
+                     course=None, memo=None, run_time=None, public=None, area=None):
+    """관리자가 회원의 운동 기록을 수정한다. 페이스를 다시 계산하고 EXP·포인트도 재정산한다."""
+    if not (admin or {}).get("is_admin"):
+        return False, "관리자만 기록을 수정할 수 있어요."
+    oid = _oid(run_id)
+    run = get_db().runs.find_one({"_id": oid}) if oid else None
+    if not run:
+        return False, "기록을 찾을 수 없어요."
+    return _run_edit_core(run, admin, distance_km=distance_km, duration_sec=duration_sec,
+                          new_date=new_date, course=course, memo=memo, run_time=run_time,
+                          public=public, area=area)
 
 
 def admin_delete_run(run_id, admin: dict):
@@ -3287,6 +3334,7 @@ def delete_run_comment(comment_id, user: dict) -> tuple:
     return True, "댓글을 삭제했어요."
 
 
+@_read_cached()
 def runs_with_route(limit: int = 30, public_only: bool = True, user_id: str = "") -> list:
     """지도에 그릴 수 있는(경로가 저장된) 기록만."""
     query: dict = {"route_points": {"$exists": True, "$ne": []}}

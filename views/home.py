@@ -5,7 +5,7 @@ import datetime as dt
 import streamlit as st
 
 from utils import coach, db, logic, ui
-from utils.constants import COURSES, MISSION_BY_ID, course_map_url
+from utils.constants import COURSES, MISSION_BY_ID, area_label, course_map_url
 from utils.flash import flash
 
 
@@ -289,12 +289,12 @@ def render(user: dict):
 
     # ---- 오늘의 추천 코스 ----
     course = COURSES[logic.now_kst().toordinal() % len(COURSES)]
-    ui.md(ui.section("🗺️ 오늘의 추천 코스", "지역별 검증 코스 · 코스 지도에서 더 보기"))
+    ui.md(ui.section("🗺️ 오늘의 추천 코스", "전국 시·도별 검증 코스 · 코스 지도에서 더 보기"))
     ui.md(f"""
 <div class="sj-card">
   <div class="sj-row">
     <div><div style="font-weight:900;font-size:16px">{ui.esc(course['name'])}</div>
-    <div class="sj-muted">{ui.esc(course['area'])} · {course['km']}km · {ui.esc(course['level'])}</div></div>
+    <div class="sj-muted">{ui.esc(area_label(course['area']))} · {course['km']}km · {ui.esc(course['level'])}</div></div>
     <span class="sj-chip cyan">{ui.esc(course['level'])}</span>
   </div>
   <div style="font-size:12.5px;color:#C9D3CD;margin-top:8px">{ui.esc(course['desc'])}</div>

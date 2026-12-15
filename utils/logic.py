@@ -353,6 +353,26 @@ def pace_grade(pace_sec) -> str:
     return f"{int(p // 60)}분대"
 
 
+def difficulty_of(distance_km, elevation_gain) -> dict:
+    """코스 난이도 — 1km당 획득 고도로 나눈다(코스 카드·지도 목록의 배지).
+
+    고도 정보가 없는 코스(GPX 없이 핀만 올린 경우)는 난이도를 지어내지 않고 '고도 미정'으로 둔다.
+    """
+    km = to_float(distance_km, 0) or 0
+    gain = to_int(elevation_gain, 0) or 0
+    if km <= 0:
+        return {"key": "unknown", "label": "난이도 미정", "emoji": "❔", "cls": ""}
+    if gain <= 0:
+        return {"key": "unknown", "label": "고도 미정", "emoji": "❔", "cls": ""}
+    per_km = gain / km
+    if per_km < 4:
+        return {"key": "easy", "label": "쉬움", "emoji": "🌿", "cls": "volt"}
+    if per_km < 12:
+        return {"key": "normal", "label": "보통", "emoji": "⛰️", "cls": "gold"}
+    return {"key": "hard", "label": "어려움", "emoji": "🔥", "cls": "coral"}
+
+
+
 # ================= 레벨 / EXP =================
 def exp_for_level_start(level: int) -> int:
     """해당 레벨이 시작되는 누적 EXP. Lv.1 = 0."""

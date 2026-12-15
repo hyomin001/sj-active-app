@@ -30,6 +30,14 @@ v3.0.0에서 **추가된 컬렉션만** 있다: `courses`(코스 공유), `chall
 
 ## 3. 핵심 모듈
 
+- `utils/coursemap.py` (v3.1.0) — 코스 지도의 순수 도우미: `matches_query`(공백 단어 AND 검색),
+  `filter_courses`/`filter_runs`(시·도 필터 + 검색), `route_entry`/`routes_of`(지도에 그릴 항목·포커스),
+  `progress_limits`(더 보기). Streamlit/DB에 의존하지 않아 테스트에서 그대로 검증한다.
+- `utils/constants.py` — `PROVINCES`(전국 17개 시·도 + 해외/기타), `PROVINCE_ALIASES`(시·군·크루 이름 → 시·도),
+  `province_of`/`province_matches`/`area_label`. 기존 값은 저장 그대로 두고 필터·배지만 시·도로 묶는다.
+- `utils/db.py` — `update_run`(본인 기록 수정, `_is_run_owner` 검증 + `_run_edit_core`로 페이스·EXP 재정산),
+  `admin_update_run`도 같은 코어를 쓰고 `public`·`area` 인자를 지원한다.
+
 - `utils/gpx.py` — 표준 라이브러리(`xml.etree.ElementTree`)만 쓰는 GPX 파서.
   거리(하버사인 누적)·소요 시간(time 태그)·획득 고도·출발 시각·트랙 이름을 계산하고, 좌표는 최대 600점으로 균등 샘플링(첫·끝 보존). `.gpx.gz` 자동 해제, 12MB 상한, 깨진 파일·포인트 2개 미만·300km 초과는 거부.
 - `utils/mapview.py` — `folium`(Leaflet, OpenStreetMap/Carto 타일 · API 키 불필요)으로 경로·출발/도착 핀을 그리고 `components.html`로 렌더.
@@ -63,7 +71,7 @@ v3.0.0에서 **추가된 컬렉션만** 있다: `courses`(코스 공유), `chall
 
 ```
 python3 -m pytest -q
-304 passed
+341 passed
 ```
 
 - 기존 205개 + 신규 65개. v3.0.0 스펙 변경에 맞춰 함께 고친 테스트:
@@ -74,7 +82,27 @@ python3 -m pytest -q
   `tests/test_runday_ui.py`, `tests/test_gpx_upload_flow.py`(실제 `UploadedFile` 객체로 업로드→저장/공유 흐름),
   `tests/test_session_cookie.py`(쿠키 세션·리런 루프 방지)
 
+## 5-1. v3.1.0 테스트 (2026-12-16)
+
+```
+python3 -m pytest -q
+341 passed
+```
+
+| 파일 | 검증 내용 |
+| --- | --- |
+| `tests/test_regions_nationwide.py` | 전국 시·도 18개 목록·순서, `province_of`/`province_matches`/`area_label`, 가입·MY·클럽 화면 드롭다운이 같은 목록인지, 코스 필터가 기존 `수원`/`동탄`을 `경기`로 묶는지 |
+| `tests/test_run_edit.py` | `db.update_run` 본인 검증(남의 기록 수정·삭제 거부, 관리자 예외), 페이스 재계산·EXP/포인트 재정산, 날짜·메모·코스·출발 시각·지도 공개 변경, 미래 날짜/2분/km/중복 검증, 피드 ✏️ 수정 → 저장이 DB까지 이어지는지(AppTest) |
+| `tests/test_course_map.py` | `utils/coursemap.py` 필터·검색·포커스 라우트, `logic.difficulty_of`, 코스 화면의 시·도 필터/검색창/공유 코스·GPX 기록 전환/지도에서 보기(포커스·해제·필터 밖 무시) |
+
 ## 6. 배포 확인 체크리스트
+
+### v3.1.0 추가 확인 (2026-12-16)
+
+1. 로그인 화면 회원가입 탭의 지역 드롭다운에 `서울`~`해외/기타` 전국 시·도가 보임
+2. 로그인 후 → 러닝 → 내 기록 목록에 `✏️ 수정` 버튼, 수정 저장 시 "기록을 수정했어요 · 페이스 …" 플래시
+3. 🗺️ 코스 탭: 상단 `시·도` 필터·검색창, `📌 공유 코스`/`🏃 러너들의 GPX 기록` 전환, 카드의 `🗺️ 지도에서 보기`로 지도 줌인
+4. 하단 푸터 버전이 `v3.1.0`
 
 1. `git push origin main` → Streamlit Cloud가 자동 재배포(Reboot 없이도 새 커밋 반영)
 2. `https://sj-active.streamlit.app` 접속 → 로그인 화면에 `RUNDAY` 표시, `삼지전자` 문구 없음
