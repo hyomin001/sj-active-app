@@ -152,10 +152,11 @@ def _record_form(user: dict):
     if info.get("start_time"):
         try:
             started = dt.datetime.fromisoformat(info["start_time"]).astimezone(logic.KST)
-            start_date = started.date()
+            # 기기 시계 오차·타임존 표기 오류로 '내일'이 찍힌 GPX도 폼을 깨지 않게 오늘로 맞춘다
+            start_date = min(started.date(), today)
             run_time_default = started.time().replace(second=0, microsecond=0)
         except Exception:
-            pass
+            start_date, run_time_default = today, dt.time(19, 0)
     distance_default = float(st.session_state.get("su_distance_gpx") or 5.0) if info else 5.0
     with st.form("run_form", clear_on_submit=False):
         date_str = st.date_input("날짜", value=start_date, max_value=today, format="YYYY-MM-DD")

@@ -14,8 +14,15 @@ from typing import Iterable, Optional
 import folium
 import streamlit.components.v1 as components
 
-TILE_LIGHT = "OpenStreetMap"
-TILE_DARK = "CartoDB dark_matter"
+# 2026년부터 CartoDB(dark_matter 등) 타일은 API 키가 필요해져 지도가 비어 보였다.
+# 키 없이 항상 뜨는 OpenStreetMap 표준 타일을 기본으로 쓴다(지도는 화면에서 '이미지'로 그려진다).
+TILE_DEFAULT = "OpenStreetMap"
+TILE_NEEDS_KEY = {"CartoDB dark_matter", "CartoDB positron", "CartoDB Voyager"}
+# 다크 UI에 맞추고 싶을 때만 쓰는 타일 색 반전 필터(키가 필요 없다)
+DARK_FILTER_CSS = (
+    "<style>.leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9)}"
+    ".leaflet-container{background:#0A0D10}</style>"
+)
 START_COLOR = "#B6FF3B"
 END_COLOR = "#FF6B6B"
 ROUTE_COLORS = ["#B6FF3B", "#38E1FF", "#FFC93A", "#FF6B6B", "#C39BFF"]
@@ -44,7 +51,7 @@ def bounds_of(routes: Iterable[dict]) -> Optional[list]:
     return [[min(lats), min(lons)], [max(lats), max(lons)]]
 
 
-def routes_map(routes: Iterable[dict], height: int = 380, dark: bool = True,
+def routes_map(routes: Iterable[dict], height: int = 380, dark: bool = False,
                show_markers: bool = True, zoom_start: int = 13) -> Optional[folium.Map]:
     """경로 목록 → folium.Map.
 
@@ -56,8 +63,11 @@ def routes_map(routes: Iterable[dict], height: int = 380, dark: bool = True,
         return None
     box = bounds_of(routes)
     center = [(box[0][0] + box[1][0]) / 2, (box[0][1] + box[1][1]) / 2]
-    fmap = folium.Map(location=center, zoom_start=zoom_start, tiles=TILE_DARK if dark else TILE_LIGHT,
+    fmap = folium.Map(location=center, zoom_start=zoom_start, tiles=TILE_DEFAULT,
                       control_scale=True, prefer_canvas=True)
+    if dark:
+        # 타일 제공사 키 없이도 다크 UI에 어울리게 보이도록 색만 반전한다
+        fmap.get_root().header.add_child(folium.Element(DARK_FILTER_CSS))
     for idx, route in enumerate(routes):
         points = _valid_points(route.get("points"))
         color = route.get("color") or ROUTE_COLORS[idx % len(ROUTE_COLORS)]
@@ -95,13 +105,38 @@ def route_html_points(run: dict) -> list:
 
 
 def show(m: Optional[folium.Map], height: int = 380, empty_hint: str = "") -> bool:
-    """folium.Map을 화면에 그린다. 지도가 없으면 안내 문구를 보여주고 False."""
+    """folium.Map을 화면에 그린다. 지도가 없으면 안내 문구를 보여주고 False.
+
+    지도 렌더에서 무슨 일이 생겨도 화면 전체(기록 폼·코스 공유)가 깨지지 않도록 감싼다.
+    """
     if m is None:
         if empty_hint:
-            components.html(
-                "<div style='font-family:sans-serif;color:#8A99A0;font-size:12px;"
-                "display:flex;align-items:center;justify-content:center;height:100%'>"
-                f"{empty_hint}</div>", height=min(height, 120))
+            try:
+                components.html(
+                    "<div style='font-family:sans-serif;color:#8A99A0;font-size:12px;"
+                    "display:flex;align-items:center;justify-content:center;height:100%'>"
+                    f"{empty_hint}</div>", height=min(height, 120))
+            except Exception:
+                pass
         return False
-    components.html(m.get_root().render(), height=height, scrolling=False)
-    return True
+    try:
+        components.html(m.get_root().render(), height=height, scrolling=False)
+        return True
+    except Exception as exc:
+        try:
+            components.html(
+                "<div style='font-family:sans-serif;color:#FFC93A;font-size:12px;padding:10px'>"
+                "지도를 그리지 못했어요. 기록은 그대로 저장할 수 있어요.</div>",
+                height=90)
+        except Exception:
+            pass
+        _LAST_ERROR.append(str(exc))
+        return False
+
+
+_LAST_ERROR: list = []
+
+
+def last_error() -> str:
+    """마지막 지도 렌더 오류(테스트·진단용)."""
+    return _LAST_ERROR[-1] if _LAST_ERROR else ""

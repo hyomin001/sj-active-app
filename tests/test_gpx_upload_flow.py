@@ -1,0 +1,202 @@
+# -*- coding: utf-8 -*-
+"""GPX 업로드 → 파싱 → 지도/카드 렌더 전체 흐름 테스트.
+
+실제 앱 화면(AppTest)에서 `st.file_uploader`만 가짜 업로드 파일로 바꿔,
+러닝 기록 화면과 코스 공유 화면이 GPX 파일을 받았을 때
+① 예외 없이 그려지는지 ② 미리보기 지도(components.html)가 실제로 만들어지는지
+③ 값이 자동으로 채워지는지 ④ 깨진 파일은 친절한 안내로 끝나는지를 검증한다.
+
+샘플 파일은 `samples/gpx/`에 실제 표준 GPX로 들어 있다(가민·삼성헬스·Strava·rtept·시간 없음·2포인트·깨진 파일).
+"""
+from __future__ import annotations
+
+import pathlib
+
+import mongomock
+import pytest
+import streamlit as st
+
+from utils import db, gpx
+from utils.constants import SECURITY_QUESTIONS
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+SAMPLES = ROOT / "samples" / "gpx"
+
+
+class _FakeSecrets(dict):
+    def get(self, key, default=None):
+        return default
+
+
+class FakeUpload:
+    """streamlit.runtime.uploaded_file_manager.UploadedFile 과 같은 인터페이스(핵심만)."""
+
+    def __init__(self, data: bytes, name: str):
+        self._data = data
+        self.name = name
+        self.size = len(data)
+        self.type = "application/gpx+xml"
+
+    def getvalue(self) -> bytes:
+        return self._data
+
+    def getbuffer(self) -> memoryview:
+        return memoryview(self._data)
+
+
+@pytest.fixture(scope="module")
+def user():
+    st.secrets = _FakeSecrets()
+    db.set_db_for_test(mongomock.MongoClient()["sj_active_gpx_test"])
+    db.init_indexes()
+    ok, msg = db.create_user("gpxrunner", "pw123456", "지피엑스", "수원 러너",
+                             SECURITY_QUESTIONS[0], "답", "")
+    assert ok, msg
+    return db.get_user_row(db.authenticate("gpxrunner", "pw123456"))
+
+
+def _app_with_upload(monkeypatch, sample: str, page: str, user_row: dict):
+    from streamlit.testing.v1 import AppTest
+
+    data = (SAMPLES / sample).read_bytes()
+    monkeypatch.setattr(st, "file_uploader", lambda *a, **k: FakeUpload(data, sample))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.session_state["user"] = user_row
+    at.session_state["page"] = page
+    at.run()
+    return at
+
+
+def _text(at) -> str:
+    return "\n".join(m.value or "" for m in at.markdown) + "\n" + "\n".join(c.value or "" for c in at.caption)
+
+
+def _error_detail(at) -> str:
+    codes = "\n".join(c.value or "" for c in at.code)
+    errors = "\n".join(e.value or "" for e in at.error)
+    return f"{errors}\n{codes}"
+
+
+SAMPLES_OK = [
+    "garmin_suwoncheon.gpx",
+    "samsung_morning.gpx",
+    "no_time_no_ele.gpx",
+    "route_only.gpx",
+    "tiny_two_points.gpx",
+    "strava_suwoncheon.gpx.gz",
+    "naive_local_time.gpx",
+]
+
+
+@pytest.mark.parametrize("sample", SAMPLES_OK)
+def test_run_page_upload_renders_without_error(monkeypatch, user, sample):
+    at = _app_with_upload(monkeypatch, sample, "runs", user)
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    assert "GPX 읽기 완료" in _text(at)
+
+
+@pytest.mark.parametrize("sample", SAMPLES_OK)
+def test_course_page_upload_renders_without_error(monkeypatch, user, sample):
+    at = _app_with_upload(monkeypatch, sample, "courses", user)
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    assert "GPX 읽기 완료" in _text(at)
+
+
+def test_uploaded_gpx_fills_distance_and_time(monkeypatch, user):
+    at = _app_with_upload(monkeypatch, "garmin_suwoncheon.gpx", "runs", user)
+    numbers = {n.label: n.value for n in at.number_input}
+    assert abs(float(numbers["거리 (km)"]) - 1.4) < 0.2      # GPX 거리(1.44km)가 채워짐
+    assert int(numbers["분"]) == 20                          # 1,200초 = 20분
+    assert int(numbers["초"]) == 0
+
+
+def test_gpx_without_time_keeps_defaults(monkeypatch, user):
+    at = _app_with_upload(monkeypatch, "no_time_no_ele.gpx", "runs", user)
+    numbers = {n.label: n.value for n in at.number_input}
+    assert abs(float(numbers["거리 (km)"]) - 0.8) < 0.2
+    assert int(numbers["분"]) == 30           # 시간 정보가 없으면 기본값 유지
+
+
+def test_broken_gpx_shows_guidance_not_crash(monkeypatch, user):
+    at = _app_with_upload(monkeypatch, "broken.gpx", "runs", user)
+    assert not at.exception
+    assert any("GPX" in (e.value or "") for e in at.error)
+    # 폼은 그대로 쓸 수 있어야 한다(수동 입력으로 계속 진행)
+    assert any("기록 저장" in (b.label or "") for b in at.button)
+
+
+def test_late_evening_naive_time_does_not_break_form(monkeypatch, user, tmp_path):
+    """로컬 시각(타임존 없음)이 자정을 넘겨 '내일'이 되면 date_input 범위를 벗어나 화면이 깨지던 버그."""
+    from utils import logic
+
+    tomorrow_ish = f"{logic.today_kst()}T23:50:00"
+    body = f'''<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+<trk><trkseg>
+<trkpt lat="37.26" lon="127.03"><time>{tomorrow_ish}</time></trkpt>
+<trkpt lat="37.27" lon="127.035"><time>{tomorrow_ish}</time></trkpt>
+</trkseg></trk></gpx>'''
+    sample = tmp_path / "late_evening.gpx"
+    sample.write_text(body, encoding="utf-8")
+
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setattr(st, "file_uploader",
+                        lambda *a, **k: FakeUpload(sample.read_bytes(), sample.name))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.session_state["user"] = user
+    at.session_state["page"] = "runs"
+    at.run()
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    dates = [d.value for d in at.date_input]
+    assert dates and str(dates[0]) <= logic.today_kst()
+
+
+def test_future_timestamp_in_gpx_is_clamped_to_today(monkeypatch, user, tmp_path):
+    """기기 시계가 앞서 있어 GPX에 내일 시각이 찍혀도 날짜 입력이 범위를 벗어나 깨지지 않아야 한다."""
+    from utils import logic
+
+    future = (logic.now_kst().date() + __import__("datetime").timedelta(days=1)).isoformat()
+    body = f'''<?xml version="1.0"?><gpx version="1.1" xmlns="http://www.topografix.com/GPX/1/1">
+<trk><trkseg>
+<trkpt lat="37.26" lon="127.03"><time>{future}T07:00:00Z</time></trkpt>
+<trkpt lat="37.27" lon="127.035"><time>{future}T07:10:00Z</time></trkpt>
+</trkseg></trk></gpx>'''
+    sample = tmp_path / "future.gpx"
+    sample.write_text(body, encoding="utf-8")
+
+    from streamlit.testing.v1 import AppTest
+    monkeypatch.setattr(st, "file_uploader",
+                        lambda *a, **k: FakeUpload(sample.read_bytes(), sample.name))
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.session_state["user"] = user
+    at.session_state["page"] = "runs"
+    at.run()
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    assert str(at.date_input[0].value) <= logic.today_kst()
+
+
+def test_naive_time_is_read_as_korean_time():
+    """타임존 표기가 없는 GPX 시간은 한국 시간으로 해석한다(UTC로 보면 날짜가 하루 앞당겨진다)."""
+    info = gpx.parse_gpx((SAMPLES / "naive_local_time.gpx").read_bytes())
+    assert info["ok"]
+    assert info["start_time"].startswith("2026-12-14T14:30")   # 23:30 KST = 14:30 UTC
+
+
+def test_saved_run_from_gpx_has_route_and_map():
+    """GPX로 저장한 기록은 경로·고도가 남고, 코스 지도에 그릴 수 있어야 한다."""
+    user = db.get_user_row(db.get_db().users.find_one({"username": "gpxrunner"}))
+    info = gpx.parse_gpx((SAMPLES / "garmin_suwoncheon.gpx").read_bytes())
+    assert info["ok"]
+    from utils import mapview
+    ok, msg, rid = db.save_run(user, info["start_time"][:10], info["distance_km"], 0, 20, 0,
+                               course="수원천 아침런", route_points=info["points"],
+                               elevation_gain=info["elev_gain_m"], share_public=True, source="gpx")
+    assert ok, msg
+    run = db.get_run(rid)
+    assert len(db.route_points_of(run)) == 5
+    assert run["elevation_gain"] == info["elev_gain_m"]
+    fmap = mapview.routes_map([{"points": db.route_points_of(run), "label": run["course"]}])
+    assert fmap is not None and "polyline" in fmap.get_root().render().lower()

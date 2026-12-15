@@ -61,3 +61,28 @@ def test_show_calls_components_html(monkeypatch):
     # 지도가 없으면 안내 문구만 짧게 그리고 False
     assert mapview.show(None, height=320, empty_hint="코스가 없어요") is False
     assert "코스가 없어요" in calls["body"]
+
+
+def test_tiles_need_no_api_key():
+    """지도 타일은 API 키가 필요 없는 OpenStreetMap을 쓴다(2026년 CartoDB 키 요구로 지도가 비던 문제)."""
+    html = _html(mapview.routes_map([ROUTE_A]))
+    assert "tile.openstreetmap.org" in html
+    assert "cartocdn" not in html
+    assert mapview.TILE_DEFAULT == "OpenStreetMap"
+
+
+def test_dark_mode_adds_filter_without_key():
+    html = _html(mapview.routes_map([ROUTE_A], dark=True))
+    assert "leaflet-tile-pane" in html and "invert(1)" in html
+    assert "cartocdn" not in html
+
+
+def test_show_never_raises_when_render_fails(monkeypatch):
+    """지도 렌더가 실패해도 화면(기록 폼·코스 공유)이 깨지지 않아야 한다."""
+    def boom(*args, **kwargs):
+        raise RuntimeError("render exploded")
+
+    monkeypatch.setattr(mapview.components, "html", boom)
+    fmap = mapview.routes_map([ROUTE_A])
+    assert mapview.show(fmap, height=300) is False
+    assert "render exploded" in mapview.last_error()

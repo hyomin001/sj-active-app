@@ -120,10 +120,14 @@ def _share_tab(user: dict):
                                help="가민·삼성헬스·스트라바 등에서 내려받은 .gpx 파일")
     info = {}
     if uploaded is not None:
-        key = f"{uploaded.name}:{uploaded.getsize()}"
+        raw = uploaded.getvalue()
+        key = f"{uploaded.name}:{len(raw)}"
         if st.session_state.get("course_gpx_key") != key:
             st.session_state["course_gpx_key"] = key
-            st.session_state["course_gpx_info"] = gpx.parse_gpx(uploaded.getvalue())
+            try:
+                st.session_state["course_gpx_info"] = gpx.parse_gpx(raw)
+            except Exception as exc:                       # 파서가 예상 못 한 파일도 화면을 깨지 않게
+                st.session_state["course_gpx_info"] = {"ok": False, "error": f"GPX를 읽지 못했어요: {exc}"}
         info = st.session_state.get("course_gpx_info") or {}
         if info.get("ok"):
             ui.md(f'<div class="sj-card" style="padding:11px 13px"><div class="sj-row">'

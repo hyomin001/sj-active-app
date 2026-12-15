@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<gpx version="1.1" creator="Samsung Health" xmlns="http://www.topografix.com/GPX/1/1">
+  <trk>
+    <name>2026-12-15 러닝</name>
+    <trkseg>
+      <trkpt lat="37.259700" lon="127.029800"><time>2026-12-15T06:40:12+09:00</time></trkpt>
+      <trkpt lat="37.261900" lon="127.030400"><time>2026-12-15T06:44:55+09:00</time></trkpt>
+      <trkpt lat="37.264400" lon="127.031700"><ele>44</ele><time>2026-12-15T06:49:30+09:00</time></trkpt>
+      <trkpt lat="37.267300" lon="127.033200"><time>2026-12-15T06:55:01+09:00</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>
