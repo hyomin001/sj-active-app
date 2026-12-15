@@ -21,6 +21,8 @@ import streamlit.components.v1 as components
 from utils import db
 
 _CM_CACHE_KEY = "_sj_cm_cache"
+_CM_READ_TRIES = "_sj_cm_read_tries"
+_CM_READ_MAX = 2          # 세션당 컴포넌트로 쿠키를 읽어보는 최대 횟수(리런 루프 방지)
 _RUN_ID_KEY = "_sj_run_id"
 _SET_KEY = "_sj_cookie_set"
 _DELETE_KEY = "_sj_cookie_delete"
@@ -106,12 +108,18 @@ def context_cookies_available() -> bool:
         return False
 
 
+def _cached_cookie_manager():
+    cached = st.session_state.get(_CM_CACHE_KEY) or {}
+    return cached.get("cm")
+
+
 def stored_token() -> str:
     """이번 요청에 실려온 세션 쿠키 값.
 
-    st.context.cookies로 읽을 수 있는 환경(Streamlit 1.37+)에서는 컴포넌트를 만들지 않는다.
-    컴포넌트를 매 런마다 장착하면 리런 루프가 생기기 때문이다. 쿠키를 못 읽는 환경에서만
-    폴백으로 컴포넌트를 쓴다.
+    1) 요청 헤더(st.context.cookies)로 먼저 읽는다 — 컴포넌트를 만들지 않아 리런이 없다.
+    2) 이미 만들어 둔 CookieManager가 있으면 그 값도 확인한다.
+    3) 그래도 없으면 세션당 최대 2번까지만 컴포넌트를 장착해 본다.
+       (예전에는 런마다 새로 장착해 '런→장착→값 전달→리런' 무한 루프가 생겼다)
     """
     try:
         value = st.context.cookies.get(db.SESSION_COOKIE)
@@ -119,8 +127,18 @@ def stored_token() -> str:
             return str(value)
     except Exception:
         pass
-    if context_cookies_available():
+    cached_cm = _cached_cookie_manager()
+    if cached_cm is not None:
+        try:
+            value = cached_cm.get(db.SESSION_COOKIE)
+            if value:
+                return str(value)
+        except Exception:
+            pass
+    tries = int(st.session_state.get(_CM_READ_TRIES, 0) or 0)
+    if tries >= _CM_READ_MAX:
         return ""
+    st.session_state[_CM_READ_TRIES] = tries + 1
     try:
         cm = cookie_manager()
         value = cm.get(db.SESSION_COOKIE) if cm else None

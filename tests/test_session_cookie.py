@@ -20,6 +20,16 @@ from utils.constants import SECURITY_QUESTIONS
 
 
 @pytest.fixture(autouse=True)
+def clean_session_state():
+    """테스트끼리 세션 상태(쿠키 시도 횟수·캐시)가 새지 않게 초기화."""
+    for key in (session._CM_READ_TRIES, session._CM_CACHE_KEY, session._RUN_ID_KEY, "user", "session_token"):
+        st.session_state.pop(key, None)
+    yield
+    for key in (session._CM_READ_TRIES, session._CM_CACHE_KEY, session._RUN_ID_KEY, "user", "session_token"):
+        st.session_state.pop(key, None)
+
+
+@pytest.fixture(autouse=True)
 def fresh_db():
     db.set_db_for_test(mongomock.MongoClient()["sj_active_cookie_test"])
     db.init_indexes()
@@ -41,17 +51,41 @@ class _FakeCM:
         return True
 
 
-def test_stored_token_does_not_mount_component_when_context_cookies_work(monkeypatch):
+def test_stored_token_reads_context_cookies_first(monkeypatch):
+    """요청 헤더에 쿠키가 있으면 컴포넌트를 만들지 않는다(리런 루프 원인 제거)."""
     made = []
-    monkeypatch.setattr(session, "context_cookies_available", lambda: True)
     monkeypatch.setattr(session, "cookie_manager", lambda: made.append(1) or _FakeCM("tok"))
-    assert session.stored_token() == ""
-    assert made == [], "st.context.cookies로 읽을 수 있으면 컴포넌트를 만들면 안 된다(리런 루프 원인)"
+    monkeypatch.setattr(type(st.context), "cookies",
+                        property(lambda self: {db.SESSION_COOKIE: "from-header"}))
+    assert session.stored_token() == "from-header"
+    assert made == []
 
 
-def test_stored_token_falls_back_to_component_only_without_context_cookies(monkeypatch):
-    monkeypatch.setattr(session, "context_cookies_available", lambda: False)
-    monkeypatch.setattr(session, "cookie_manager", lambda: _FakeCM("tok-from-component"))
+def test_stored_token_component_fallback_is_bounded(monkeypatch):
+    """헤더에 쿠키가 없을 때 컴포넌트 시도는 세션당 2회까지만 (무한 리런 방지)."""
+    made = []
+
+    def fake_cm():
+        made.append(1)
+        return _FakeCM("")
+
+    monkeypatch.setattr(session, "cookie_manager", lambda: fake_cm())
+    monkeypatch.setattr(type(st.context), "cookies", property(lambda self: {}))
+    for _ in range(10):
+        session.begin_run()
+        assert session.stored_token() == ""
+    assert len(made) <= session._CM_READ_MAX, f"컴포넌트를 {len(made)}번 장착함"
+
+
+def test_stored_token_picks_up_value_from_cached_component(monkeypatch):
+    """한 번 장착한 컴포넌트가 값을 갖고 오면 다음 런에서 로그인 토큰으로 읽힌다."""
+    monkeypatch.setattr(type(st.context), "cookies", property(lambda self: {}))
+    cm = _FakeCM("")
+    monkeypatch.setattr(session, "cookie_manager", lambda: cm)
+    session.begin_run()
+    assert session.stored_token() == ""          # 첫 런: 값이 아직 없다
+    cm.value = "tok-from-component"              # 컴포넌트가 값을 전달
+    session.begin_run()
     assert session.stored_token() == "tok-from-component"
 
 
