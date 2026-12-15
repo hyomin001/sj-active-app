@@ -47,18 +47,32 @@ v3.0.0에서 **추가된 컬렉션만** 있다: `courses`(코스 공유), `chall
 `requirements.txt`에 `folium>=0.14,<2` 한 줄 추가 (Streamlit 1.41.1 · Python 3.12 로컬 검증).
 `tests/test_mapview.py`가 실제 import·생성·`components.html` 호출을 monkeypatch로 검증하고, `tests/test_runday_ui.py`가 AppTest로 코스/코치/러닝 화면을 실제로 그린다.
 
+## 4-1. GPX 업로드 문제 해결 기록 (2026-12-15 실사용 제보)
+
+| 증상 | 원인 | 수정 |
+| --- | --- | --- |
+| 코스 탭에서 GPX를 올리면 `AttributeError: 'UploadedFile' object has no attribute 'getsize'` | Streamlit `UploadedFile`에는 `getsize()`가 없다(`size`, `getvalue()`만 존재) | `len(uploaded.getvalue())` 사용. `.getsize(` 류 오용을 코드 전체에서 잡는 회귀 가드 테스트 추가 |
+| 지도가 회색/빈 화면 | 기본 타일 `CartoDB dark_matter`가 2026년부터 API 키 요구 | 키 없이 항상 뜨는 `OpenStreetMap` 타일로 교체(다크 필터는 선택) |
+| 타임존 표기 없는 GPX를 올리면 러닝 화면이 깨짐 | `time`(예: `2026-12-15T23:30:00`)을 UTC로 해석 → KST 변환 시 날짜가 하루 앞당겨져 `st.date_input(max_value=오늘)` 범위 초과 | 타임존 없는 시각은 KST로 해석 + 날짜를 오늘로 클램프 |
+| 획득 고도가 저장되지 않음 | 파서 키 `elev_gain_m`을 화면에서 `elevation_gain`으로 읽음 | `gpx.elevation_gain_of(info)` 헬퍼로 통일 |
+| 로그인 화면이 계속 "실행 중"으로 멈춤(탭·입력칸 비활성) | `CookieManager` 컴포넌트를 런마다 새로 장착 → "런→장착→값 전달→리런" 루프 | 쿠키 읽기는 `st.context.cookies`로만, 컴포넌트는 로그인·로그아웃 때만 세션당 하나 |
+
+샘플 GPX는 `samples/gpx/`에 있다(가민 trkpt+ele+time+extensions, 삼성헬스 `+09:00`, 시간·고도 없음, `rtept`만, 2포인트, Strava `.gpx.gz`, 타임존 없는 밤 시간, 깨진 파일, `2026-경기마라톤-하프코스.gpx`).
+
 ## 5. 테스트
 
 ```
 python3 -m pytest -q
-270 passed
+304 passed
 ```
 
 - 기존 205개 + 신규 65개. v3.0.0 스펙 변경에 맞춰 함께 고친 테스트:
   `tests/test_departments.py`(지역/크루), `tests/test_db.py`(오픈 가입·관리자 아이디 보호), `tests/test_mobile_nav.py`(11탭),
   `tests/test_marathon.py`(도움말 단계), `tests/test_logic.py`(등급명), `tests/test_hardening.py`(기능 토글 6종),
   `tests/test_events_form.py`(코스명), `tests/test_app_apptest.py`(고정 날짜 → 상대 날짜로 시간 경과 오류 방지)
-- 신규: `tests/test_gpx.py`, `tests/test_coach.py`, `tests/test_mapview.py`, `tests/test_runday_open.py`, `tests/test_runday_ui.py`
+- 신규: `tests/test_gpx.py`, `tests/test_coach.py`, `tests/test_mapview.py`, `tests/test_runday_open.py`,
+  `tests/test_runday_ui.py`, `tests/test_gpx_upload_flow.py`(실제 `UploadedFile` 객체로 업로드→저장/공유 흐름),
+  `tests/test_session_cookie.py`(쿠키 세션·리런 루프 방지)
 
 ## 6. 배포 확인 체크리스트
 
