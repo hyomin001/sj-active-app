@@ -32,10 +32,18 @@ def begin_run() -> None:
 
 
 def cookie_manager():
-    """이번 런에서 한 번만 만드는 CookieManager. 패키지가 없으면 None."""
-    run_id = st.session_state.get(_RUN_ID_KEY)
+    """세션당 하나만 만드는 CookieManager. 패키지가 없으면 None.
+
+    CookieManager 컴포넌트는 화면에 붙을 때마다 쿠키 값을 위젯 값으로 밀어넣어
+    Streamlit 리런을 유발한다. 예전처럼 런마다 새로 만들면 '런 → 컴포넌트 장착 →
+    리런'이 끝없이 반복되는 루프가 생겨, 로그인 화면에서 탭·입력칸이 계속 비활성으로
+    남는 문제가 있었다(2026-12-15 실배포에서 확인). 그래서
+      · 읽기는 요청 헤더(st.context.cookies)로만 하고,
+      · 컴포넌트는 쿠키를 실제로 써야 할 때(로그인·로그아웃)만,
+      · 객체는 세션에 하나만 만들어 재사용한다.
+    """
     cached = st.session_state.get(_CM_CACHE_KEY)
-    if cached and run_id and cached.get("run") == run_id:
+    if cached is not None and cached.get("cm") is not None:
         return cached.get("cm")
     cm = None
     try:
@@ -44,7 +52,7 @@ def cookie_manager():
         cm = CookieManager(key="sj_cookie_manager")
     except Exception:
         cm = None
-    st.session_state[_CM_CACHE_KEY] = {"run": run_id, "cm": cm}
+    st.session_state[_CM_CACHE_KEY] = {"cm": cm}
     return cm
 
 
@@ -89,14 +97,30 @@ def flush_pending():
     return cm
 
 
+def context_cookies_available() -> bool:
+    """st.context.cookies(요청 헤더의 쿠키)를 읽을 수 있는 환경인지."""
+    try:
+        _ = st.context.cookies
+        return True
+    except Exception:
+        return False
+
+
 def stored_token() -> str:
-    """이번 요청에 실려온 세션 쿠키 값."""
+    """이번 요청에 실려온 세션 쿠키 값.
+
+    st.context.cookies로 읽을 수 있는 환경(Streamlit 1.37+)에서는 컴포넌트를 만들지 않는다.
+    컴포넌트를 매 런마다 장착하면 리런 루프가 생기기 때문이다. 쿠키를 못 읽는 환경에서만
+    폴백으로 컴포넌트를 쓴다.
+    """
     try:
         value = st.context.cookies.get(db.SESSION_COOKIE)
         if value:
             return str(value)
     except Exception:
         pass
+    if context_cookies_available():
+        return ""
     try:
         cm = cookie_manager()
         value = cm.get(db.SESSION_COOKIE) if cm else None

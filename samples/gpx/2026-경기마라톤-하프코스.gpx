@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:gpxtpx="http://www.garmin.com/xmlschemas/TrackPointExtension/v1"
+     version="1.1" creator="Garmin Connect">
+  <metadata><name>Garmin Run</name><time>2026-12-14T22:00:00Z</time></metadata>
+  <trk>
+    <name>수원천 아침런</name>
+    <type>running</type>
+    <trkseg>
+      <trkpt lat="37.260132" lon="127.030111"><ele>32.4</ele><time>2026-12-14T22:00:00Z</time>
+        <extensions><gpxtpx:TrackPointExtension><gpxtpx:hr>148</gpxtpx:hr></gpxtpx:TrackPointExtension></extensions>
+      </trkpt>
+      <trkpt lat="37.262540" lon="127.030222"><ele>35.1</ele><time>2026-12-14T22:05:00Z</time></trkpt>
+      <trkpt lat="37.265110" lon="127.031905"><ele>41.8</ele><time>2026-12-14T22:10:00Z</time></trkpt>
+      <trkpt lat="37.268820" lon="127.033470"><ele>38.2</ele><time>2026-12-14T22:15:00Z</time></trkpt>
+      <trkpt lat="37.272310" lon="127.035112"><ele>33.9</ele><time>2026-12-14T22:20:00Z</time></trkpt>
+    </trkseg>
+  </trk>
+</gpx>
