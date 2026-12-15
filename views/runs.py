@@ -201,7 +201,7 @@ def _record_form(user: dict):
             course=course, memo=memo, run_time=run_time.strftime("%H:%M"),
             share_chat=share, room=room,
             route_points=info.get("points") if info else None,
-            elevation_gain=info.get("elevation_gain", 0) if info else 0,
+            elevation_gain=gpx.elevation_gain_of(info),
             share_public=share_public, source="gpx" if info else "manual",
             gpx_name=info.get("name", "") if info else "",
         )

@@ -158,7 +158,7 @@ def _share_tab(user: dict):
             ok, msg, _cid = db.create_course(
                 user, name, area=area, start_note=start_note, description=description,
                 distance_km=distance, route_points=info.get("points") if info.get("ok") else None,
-                elevation_gain=info.get("elevation_gain", 0) if info.get("ok") else 0,
+                elevation_gain=gpx.elevation_gain_of(info),
                 public=public, source="gpx" if info.get("ok") else "manual")
         flash(msg, "success" if ok else "error")
         if ok:

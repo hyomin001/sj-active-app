@@ -237,3 +237,45 @@ def test_course_tab_accepts_real_uploaded_file_with_korean_name(monkeypatch, use
     numbers = {n.label: n.value for n in at.number_input}
     assert abs(float(numbers["거리 (km)"]) - 1.44) < 0.2
     assert any("코스 공유하기" in (b.label or "") for b in at.button)
+
+
+# ---------------------------------------------------------------- 저장까지 이어지는 전체 흐름
+def _click(at, text: str) -> bool:
+    for button in at.button:
+        if text in (button.label or ""):
+            button.click()
+            return True
+    return False
+
+
+def test_run_save_from_upload_keeps_route_elevation_and_coach(monkeypatch, user):
+    """GPX를 올려 그대로 저장하면 경로·고도·AI 코치 피드백까지 이어져야 한다."""
+    at = _app_with_upload(monkeypatch, "garmin_suwoncheon.gpx", "runs", user)
+    assert _click(at, "기록 저장"), "저장 버튼을 찾지 못함"
+    at.run()
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    text = _text(at)
+    assert "AI 코치 피드백" in text          # 등록 직후 코치 피드백
+    assert "내가 달린 경로" in text          # 저장한 경로 지도
+    run = db.get_db().runs.find_one({"user_id": user["id"]})
+    assert run and len(run.get("route_points") or []) == 5
+    assert run.get("elevation_gain", 0) > 0     # 획득 고도도 함께 저장
+    assert run.get("source") == "gpx"
+
+
+def test_course_share_from_upload_reaches_map(monkeypatch, user):
+    """GPX를 올려 코스를 공유하면 코스 지도 피드에 경로와 함께 나타나야 한다."""
+    at = _app_with_upload(monkeypatch, "2026-경기마라톤-하프코스.gpx", "courses", user)
+    at.text_input[0].set_value("경기마라톤 하프코스")
+    assert _click(at, "코스 공유하기"), "코스 공유 버튼을 찾지 못함"
+    at.run()
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    course = db.get_db().courses.find_one({"name": "경기마라톤 하프코스"})
+    assert course is not None
+    assert len(course.get("route_points") or []) == 5
+    assert course.get("elevation_gain", 0) > 0
+    assert course.get("has_route") is True
+    listing = _text(at)
+    assert "경기마라톤 하프코스" in listing

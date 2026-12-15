@@ -207,6 +207,16 @@ def parse_gpx(raw: bytes) -> dict:
     }
 
 
+def elevation_gain_of(info: dict) -> int:
+    """파싱 결과에서 획득 고도를 꺼낸다(키 이름 혼동 방지용 헬퍼)."""
+    if not info or not info.get("ok"):
+        return 0
+    try:
+        return max(0, int(info.get("elev_gain_m") or info.get("elevation_gain") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
 def gpx_summary(info: dict) -> str:
     """파싱 결과를 한 줄 요약(화면 안내용)."""
     if not info or not info.get("ok"):
