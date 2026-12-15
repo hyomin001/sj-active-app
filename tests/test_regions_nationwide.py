@@ -121,6 +121,16 @@ def test_area_label_shows_province_and_original_name():
     assert area_label("") == "지역 미정"
 
 
+def test_default_region_for_course_form():
+    from utils.constants import default_region_for
+
+    assert default_region_for("수원 러너") == "경기"     # 크루 이름도 시·도로
+    assert default_region_for("부산") == "부산"
+    assert default_region_for("해외/기타") == "해외/기타"  # 직접 고른 값은 존중
+    assert default_region_for("신호처리팀") == "서울"       # 옛 부서·모르는 값은 첫 시·도
+    assert default_region_for("") == "서울"
+
+
 # ---------------------------------------------------------------- DB: 가입·프로필
 def test_profile_accepts_every_province_and_keeps_legacy_display():
     user = make_user("runner", "러너", "수원 러너")

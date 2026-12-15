@@ -235,8 +235,18 @@ def region_choices() -> list:
 
 
 def default_region_for(value) -> str:
-    """프로필 값에 해당하는 시·도 — 지역 선택 기본값으로 쓴다(모르면 '서울')."""
-    return province_of(value) or PROVINCES[0]
+    """프로필 값에 해당하는 시·도 — 코스 공유 등 지역 선택 기본값으로 씨다.
+
+    시·도를 알 수 없는 값(옛 동호회 부서·크루 이름 등)이면 첫 시·도('서울')를 둔다.
+    '해외/기타'를 직접 골라 둔 회원은 그대로 존중한다.
+    """
+    text = str(value or "").strip()
+    if text in PROVINCES:
+        return text
+    province = province_of(text)
+    if province and province != "해외/기타":
+        return province
+    return PROVINCES[0]
 
 
 SECURITY_QUESTIONS = [
