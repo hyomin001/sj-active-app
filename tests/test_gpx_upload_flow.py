@@ -28,20 +28,17 @@ class _FakeSecrets(dict):
         return default
 
 
-class FakeUpload:
-    """streamlit.runtime.uploaded_file_manager.UploadedFile 과 같은 인터페이스(핵심만)."""
+def make_uploaded_file(data: bytes, name: str):
+    """Streamlit이 실제로 넘겨주는 UploadedFile 객체를 그대로 만들어 쓴다.
 
-    def __init__(self, data: bytes, name: str):
-        self._data = data
-        self.name = name
-        self.size = len(data)
-        self.type = "application/gpx+xml"
+    가짜 dict가 아니라 진짜 클래스라서, 존재하지 않는 메서드(예: getsize)를 호출하면
+    실서비스와 똑같이 AttributeError가 나 테스트에서 잡힌다.
+    """
+    from streamlit.proto.Common_pb2 import FileURLs as FileURLsProto
+    from streamlit.runtime.uploaded_file_manager import UploadedFile, UploadedFileRec
 
-    def getvalue(self) -> bytes:
-        return self._data
-
-    def getbuffer(self) -> memoryview:
-        return memoryview(self._data)
+    record = UploadedFileRec("gpx-file", name, "application/gpx+xml", data)
+    return UploadedFile(record, FileURLsProto())
 
 
 @pytest.fixture(scope="module")
@@ -59,7 +56,7 @@ def _app_with_upload(monkeypatch, sample: str, page: str, user_row: dict):
     from streamlit.testing.v1 import AppTest
 
     data = (SAMPLES / sample).read_bytes()
-    monkeypatch.setattr(st, "file_uploader", lambda *a, **k: FakeUpload(data, sample))
+    monkeypatch.setattr(st, "file_uploader", lambda *a, **k: make_uploaded_file(data, sample))
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
     at.session_state["user"] = user_row
     at.session_state["page"] = page
@@ -142,7 +139,7 @@ def test_late_evening_naive_time_does_not_break_form(monkeypatch, user, tmp_path
 
     from streamlit.testing.v1 import AppTest
     monkeypatch.setattr(st, "file_uploader",
-                        lambda *a, **k: FakeUpload(sample.read_bytes(), sample.name))
+                        lambda *a, **k: make_uploaded_file(sample.read_bytes(), sample.name))
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
     at.session_state["user"] = user
     at.session_state["page"] = "runs"
@@ -168,7 +165,7 @@ def test_future_timestamp_in_gpx_is_clamped_to_today(monkeypatch, user, tmp_path
 
     from streamlit.testing.v1 import AppTest
     monkeypatch.setattr(st, "file_uploader",
-                        lambda *a, **k: FakeUpload(sample.read_bytes(), sample.name))
+                        lambda *a, **k: make_uploaded_file(sample.read_bytes(), sample.name))
     at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
     at.session_state["user"] = user
     at.session_state["page"] = "runs"
@@ -200,3 +197,43 @@ def test_saved_run_from_gpx_has_route_and_map():
     assert run["elevation_gain"] == info["elev_gain_m"]
     fmap = mapview.routes_map([{"points": db.route_points_of(run), "label": run["course"]}])
     assert fmap is not None and "polyline" in fmap.get_root().render().lower()
+
+
+# ---------------------------------------------------------------- 회귀 가드
+def test_no_nonexistent_uploaded_file_attributes():
+    """UploadedFile에 없는 속성/메서드(getsize, getSize, filename 등)를 쓰지 않는지 코드 전체를 검사한다.
+
+    실서비스에서 `AttributeError: 'UploadedFile' object has no attribute 'getsize'`로
+    코스 탭이 통째로 깨졌던 회귀를 막는다. 실제 API: name · size · type · getvalue() · getbuffer() · read()
+    """
+    import re
+
+    bad_names = ("getsize", "getSize", "get_size", "getfilename", "getFilename")
+    offenders = []
+    for folder in ("views", "utils"):
+        for path in (ROOT / folder).glob("*.py"):
+            source = path.read_text(encoding="utf-8")
+            for name in bad_names:
+                if re.search(rf"\.{name}\s*\(", source):
+                    offenders.append(f"{folder}/{path.name}: .{name}(")
+    assert not offenders, offenders
+
+
+def test_course_tab_accepts_real_uploaded_file_with_korean_name(monkeypatch, user):
+    """사용자가 실제로 올린 '2026-경기마라톤-하프코스.gpx' 같은 한글 파일명도 코스 탭에서 통과해야 한다."""
+    data = (SAMPLES / "garmin_suwoncheon.gpx").read_bytes()
+    monkeypatch.setattr(st, "file_uploader",
+                        lambda *a, **k: make_uploaded_file(data, "2026-경기마라톤-하프코스.gpx"))
+    from streamlit.testing.v1 import AppTest
+    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=120)
+    at.session_state["user"] = user
+    at.session_state["page"] = "courses"
+    at.run()
+    assert not at.exception, _error_detail(at)
+    assert not [e.value for e in at.error], _error_detail(at)
+    text = _text(at)
+    assert "GPX 읽기 완료" in text
+    # 코스 폼에 GPX 거리(1.44km)가 자동으로 들어간다
+    numbers = {n.label: n.value for n in at.number_input}
+    assert abs(float(numbers["거리 (km)"]) - 1.44) < 0.2
+    assert any("코스 공유하기" in (b.label or "") for b in at.button)
