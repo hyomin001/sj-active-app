@@ -15,7 +15,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.1.0"
+APP_VERSION = "3.1.1"
 DEFAULT_INVITE_CODE = "RUNDAY"
 # 초대코드는 기본으로 꺼 둔다(오픈 가입). 관리자가 설정에서 켜면 그때만 필요하다.
 INVITE_REQUIRED_DEFAULT = False

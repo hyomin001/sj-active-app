@@ -10,6 +10,7 @@ import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
 from utils import db, logic, session, ui
+from utils import diag
 from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS
 from utils.flash import flash, show_flashes
 
@@ -28,7 +29,10 @@ def _boot():
 def _auth_screen():
     show_flashes()
     just_logged_out = st.session_state.pop("_sj_suppress_expired_notice", False)
-    if not just_logged_out and session.stored_token():
+    # 쿠키는 있었는데 DB에 유효한 세션이 없었다면(만료·로그아웃·비밀번호 변경) 안내.
+    # (예전에는 여기서 session.stored_token()을 또 불러 첫 런의 쿠키 읽기 횟수를 낭비했다)
+    stale = session.pop_stale_token()
+    if not just_logged_out and stale:
         st.info("이 기기의 이전 로그인 세션이 만료됐어요. 다시 로그인해주세요.")
     ui.md(f"""
 <div style="text-align:center;padding:26px 0 8px">
@@ -224,6 +228,8 @@ def render_app(user: dict):
 
 def main():
     session.begin_run()
+    if diag.enabled():
+        diag.render()
     try:
         _boot()
     except Exception as exc:
