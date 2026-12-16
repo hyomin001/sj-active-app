@@ -157,5 +157,5 @@ def render(user: dict):
     ui.md(ui.section("🗒 최근 러닝 코치 피드백", "기록마다 남긴 진단과 다음 스텝"))
     _recent_feedback(user, runs, goal)
 
-    st.caption("RunDay AI 코치는 데이터·스포츠과학 룰 기반이라 별도 유료 API 없이 즉시 동작해요. "
+    st.caption("RunEveryDay AI 코치는 데이터·스포츠과학 룰 기반이라 별도 유료 API 없이 즉시 동작해요. "
                "진단은 훈련 참고용이며, 통증이 있으면 휴식과 전문가 상담이 우선이에요.")

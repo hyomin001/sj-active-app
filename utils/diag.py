@@ -59,7 +59,7 @@ def render() -> None:
         cookie_header = "(읽기 실패)"
 
     with st.container(border=True):
-        st.caption(f"🔧 진단 패널 · RunDay v{APP_VERSION}")
+        st.caption(f"🔧 진단 패널 · RunEveryDay v{APP_VERSION}")
         st.json({
             "run": runs,
             "session": sid,

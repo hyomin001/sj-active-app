@@ -22,9 +22,9 @@ def _settings(user: dict):
     with st.expander("✏️ 닉네임 · 지역(시·도) 변경", expanded=False):
         with st.form("profile_form"):
             nick = st.text_input("닉네임", value=user["nickname"], max_chars=16)
-            # 옛 동호회 소속으로 저장된 회원이면 RunDay에서는 지역/크루로 바꿀 수 있다고 알려 준다(강제 변경 없음).
+            # 옛 동호회 소속으로 저장된 회원이면 RunEveryDay에서는 지역/크루로 바꿀 수 있다고 알려 준다(강제 변경 없음).
             if user["department"] in LEGACY_DEPT_RENAMES:
-                st.caption(f"ℹ️ '{user['department']}'은(는) 예전 동호회 소속 이름이에요. RunDay에서는 지역(시·도)로 "
+                st.caption(f"ℹ️ '{user['department']}'은(는) 예전 동호회 소속 이름이에요. RunEveryDay에서는 지역(시·도)로 "
                            f"자유롭게 바꿀 수 있어요(예: '{LEGACY_DEPT_RENAMES[user['department']]}' → '경기').")
             elif user["department"] in DEPARTMENTS or user["department"] in LEGACY_DEPARTMENTS:
                 st.caption(f"ℹ️ '{user['department']}'은(는) 예전 동호회 시절 소속이에요. 아래에서 지역(시·도)로 바꿀 수 있어요.")

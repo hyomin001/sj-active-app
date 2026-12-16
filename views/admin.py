@@ -528,7 +528,7 @@ def render(user: dict):
           f'{"신규 회원은 초대코드(대소문자 무관)를 입력해야 가입할 수 있어요." if invite_on else "초대코드 없이 누구나 가입할 수 있어요."} '
           f'코드 값은 Streamlit Secrets의 CLUB_INVITE_CODE에서 바꿉니다.</div></div>')
     with st.expander("🔑 초대코드 필수로 바꾸기 · 오픈 가입으로 되돌리기"):
-        st.caption("RunDay 기본값은 오픈 가입이에요. 지인끼리만 쓰고 싶을 때만 초대코드를 켜세요.")
+        st.caption("RunEveryDay 기본값은 오픈 가입이에요. 지인끼리만 쓰고 싶을 때만 초대코드를 켜세요.")
         want_invite = st.toggle("초대코드가 있어야 가입 가능", value=invite_on, key="admin_invite_toggle")
         if st.button("가입 방식 저장", key="admin_invite_save", use_container_width=True):
             ok, msg = db.set_invite_required(want_invite)

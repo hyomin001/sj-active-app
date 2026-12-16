@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RunDay — 누구나 함께 뛰는 오픈 러닝 플랫폼 (Streamlit 단일 엔트리).
+"""RunEveryDay — 누구나 함께 뛰는 오픈 러닝 플랫폼 (Streamlit 단일 엔트리).
 
 pages/ 폴더 대신 st.session_state["page"] 값으로 화면을 골라 그리는 SPA 구조다.
 Streamlit Cloud에서 main file path = app.py 로 배포하면 된다.
@@ -14,16 +14,24 @@ from utils import diag
 from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS
 from utils.flash import flash, show_flashes
 
-st.set_page_config(page_title="RunDay · 오픈 러닝 플랫폼", page_icon="🏃",
+st.set_page_config(page_title="RunEveryDay · 오픈 러닝 플랫폼", page_icon="🏃",
                    layout="centered", initial_sidebar_state="collapsed")
 
 ui.apply_theme()
 
 
-@st.cache_resource(show_spinner="RunDay를 준비하고 있어요...")
+@st.cache_resource(show_spinner="RunEveryDay를 준비하고 있어요...")
 def _boot():
     db.init_indexes()
     return True
+
+
+def _presence_counts() -> tuple[int, int]:
+    """헤더·로그인 화면의 '가입 N명 · 지금 M명 접속'. DB가 혼들려도 화면은 그대로 뜨게 0으로 넘긴다."""
+    try:
+        return db.total_user_count(), db.active_user_count()
+    except Exception:
+        return 0, 0
 
 
 def _auth_screen():
@@ -34,11 +42,14 @@ def _auth_screen():
     stale = session.pop_stale_token()
     if not just_logged_out and stale:
         st.info("이 기기의 이전 로그인 세션이 만료됐어요. 다시 로그인해주세요.")
+    # 첫 방문자도 활성도를 바로 볼 수 있게 로그인 전 화면 상단에도 접속자 배지를 보여준다
+    auth_total, auth_active = _presence_counts()
+    auth_live = ui.presence_badge(auth_total, auth_active)
     ui.md(f"""
 <div style="text-align:center;padding:26px 0 8px">
   <div style="display:inline-flex;align-items:center;gap:9px">
     <span class="sj-dot"></span>
-    <span style="font-weight:900;letter-spacing:.22em;font-size:22px">RUNDAY</span>
+    <span style="font-weight:900;letter-spacing:.22em;font-size:22px">RUNEVERYDAY</span>
   </div>
   <div class="sj-muted" style="margin-top:6px;letter-spacing:.04em">{APP_TAGLINE}</div>
   <div style="margin-top:12px">
@@ -47,6 +58,7 @@ def _auth_screen():
     <span class="sj-chip gold">🏁 오픈 레이스</span>
     <span class="sj-chip coral">🎖️ Lv.1~100</span>
   </div>
+  <div style="margin-top:10px">{auth_live}</div>
 </div>""")
 
     tab_login, tab_signup, tab_forgot = st.tabs(["로그인", "회원가입", "비밀번호 찾기"])
@@ -115,7 +127,7 @@ def _auth_screen():
                         st.session_state["user"] = row
                         st.session_state["page"] = "home"
                         session.start(row)
-                        flash(f"{su_nickname}님, RunDay에 오신 걸 환영해요! 🏃")
+                        flash(f"{su_nickname}님, RunEveryDay에 오신 걸 환영해요! 🏃")
                         st.rerun()
                 else:
                     st.error(msg)
@@ -271,7 +283,10 @@ def main():
     prog = db.get_progress(user["id"], fresh)
     unread = db.praise_unread_count(user["id"])
     pending_rivals = db.pending_rival_requests(user["id"])
-    ui.md(ui.appbar(user, prog, unread, len(pending_rivals)))
+    # touch_presence는 바로 위에서 이미 했으므로 '지금 M명'에 본인도 포함된다
+    total_users, active_users = _presence_counts()
+    ui.md(ui.appbar(user, prog, unread, len(pending_rivals),
+                    total_users=total_users, active_users=active_users))
     if pending_rivals:
         names = ", ".join(str(p.get("a_name", "회원")) for p in pending_rivals[:3])
         more = " 외" if len(pending_rivals) > 3 else ""
@@ -359,7 +374,7 @@ def main():
 
     ui.md(f"""
 <div style="text-align:center;margin-top:26px;color:#5E6C72;font-size:10.5px">
-  RUNDAY · 누구나 함께 뛰는 오픈 러닝 플랫폼 · made for runners 🏃 · v{APP_VERSION}
+  RUNEVERYDAY · 누구나 함께 뛰는 오픈 러닝 플랫폼 · made for runners 🏃 · v{APP_VERSION}
 </div>""")
 
 

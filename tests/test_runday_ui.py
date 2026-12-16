@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RunDay v3.0.0 화면 테스트 — AppTest로 실제 앱을 그려 리브랜딩·새 탭·AI 코치 피드백을 확인한다."""
+"""RunEveryDay v3.0.0 화면 테스트 — AppTest로 실제 앱을 그려 리브랜딩·새 탭·AI 코치 피드백을 확인한다."""
 from __future__ import annotations
 
 import datetime as dt
@@ -64,7 +64,7 @@ def test_login_screen_is_rebranded_and_open_signup(seeded):
     at.run()
     assert not at.exception, at.exception
     text = _html_text(at)
-    assert "RUNDAY" in text
+    assert "RUNEVERYDAY" in text
     assert "삼지전자" not in text
     assert "동호회" not in text
     # 오픈 가입: 초대코드가 기본으로 필요 없다 → 가입 폼에 초대코드 입력칸이 없다
@@ -81,11 +81,11 @@ def test_no_unrendered_placeholders_in_login(seeded):
     text = _html_text(at)
     assert "{APP_" not in text
     assert "APP_TAGLINE" not in text
-    assert "RUNDAY" in text
+    assert "RUNEVERYDAY" in text
 
 
 def test_brand_constants():
-    assert APP_NAME == "RunDay"
+    assert APP_NAME == "RunEveryDay"
     assert APP_VERSION.startswith("3.")
     from utils.constants import APP_TAGLINE
     assert "러닝" in APP_TAGLINE
@@ -109,7 +109,7 @@ def test_footer_and_nav_carry_runday(seeded):
     at.session_state["page"] = "home"
     at.run()
     text = _html_text(at)
-    assert "RUNDAY · 누구나 함께 뛰는 오픈 러닝 플랫폼" in text
+    assert "RUNEVERYDAY · 누구나 함께 뛰는 오픈 러닝 플랫폼" in text
     assert f"v{APP_VERSION}" in text
     keys = {b.key for b in at.button if (b.key or "").startswith("nav_")}
     assert {"nav_courses", "nav_coach"} <= keys

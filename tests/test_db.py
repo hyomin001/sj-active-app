@@ -38,7 +38,7 @@ def add_run(user, km=5.0, date=None, h=0, m=30, s=0, course="수원천", time="1
 
 
 def test_signup_invite_code_and_auth(fresh_db):
-    # v3.0.0 RunDay: 초대코드 없이 바로 가입(오픈 가입)된다
+    # v3.0.0 RunEveryDay: 초대코드 없이 바로 가입(오픈 가입)된다
     assert db.invite_required() is False
     ok, _ = db.create_user("openuser", "pw123456", "오픈러너", "수원 러너",
                            SECURITY_QUESTIONS[0], "수원", "")

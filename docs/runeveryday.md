@@ -1,7 +1,7 @@
-# RunDay v3.0.0 — 기능 지도 · 배포 · 검증
+# RunEveryDay v3.1.2 — 기능 지도 · 배포 · 검증
 
 > `hyomin001/sj-active-app` · 배포 `https://sj-active.streamlit.app` · DB `sj_active` (MongoDB Atlas)
-> 2026-12-15: 삼지전자 전용 `SJ Active` → 누구나 쓰는 오픈 러닝 플랫폼 **RunDay**로 전면 업그레이드
+> 2026-12-15: 삼지전자 전용 `SJ Active` → 누구나 쓰는 오픈 러닝 플랫폼 **RunEveryDay**로 전면 업그레이드
 
 ## 1. 보존 원칙 (기존 데이터·URL)
 
@@ -72,7 +72,7 @@ v3.0.0에서 **추가된 컬렉션만** 있다: `courses`(코스 공유), `chall
 
 ```
 python3 -m pytest -q
-341 passed
+360 passed
 ```
 
 - 기존 205개 + 신규 65개. v3.0.0 스펙 변경에 맞춰 함께 고친 테스트:
@@ -104,7 +104,25 @@ python3 -m pytest -q
 | `tests/test_run_edit.py` | `db.update_run` 본인 검증(남의 기록 수정·삭제 거부, 관리자 예외), 페이스 재계산·EXP/포인트 재정산, 날짜·메모·코스·출발 시각·지도 공개 변경, 미래 날짜/2분/km/중복 검증, 피드 ✏️ 수정 → 저장이 DB까지 이어지는지(AppTest) |
 | `tests/test_course_map.py` | `utils/coursemap.py` 필터·검색·포커스 라우트, `logic.difficulty_of`, 코스 화면의 시·도 필터/검색창/공유 코스·GPX 기록 전환/지도에서 보기(포커스·해제·필터 밖 무시) |
 
+## 5-1. v3.1.2 변경 (2026-12-17) — 브랜드 RunEveryDay · 헤더 접속자 표시
+
+| 영역 | 내용 | 파일 |
+| --- | --- | --- |
+| 브랜드 | 앱 이름 `RunDay` → **`RunEveryDay` (런에브리데이)**. 헤더 로고 `RUNEVERYDAY`, 페이지 타이틀, 환영 문구, 푸터, 카드 이미지 브랜드, 등급명(`런에브리데이 그랜드마스터`)까지 일괄 변경. URL·저장소명·DB명·쿠키명은 그대로 | `utils/constants.py`, `utils/ui.py`, `utils/card.py`, `app.py` |
+| 초대코드 | 기본값 `RUNEVERYDAY`, 브랜드 변경 전 `RUNDAY`도 계속 통하게 `LEGACY_INVITE_CODES` 유지 | `utils/db.py` `invite_code_ok()` |
+| 헤더 접속자 | `db.total_user_count()` 추가, `db.clear_presence()` 추가(로그아웃·비밀번호 변경 시 즉시 제거). `ui.appbar(..., total_users, active_users)`가 로고와 유저칩 **가운데**에 `👥 가입 N명 · 지금 M명 접속` 표시. `main()`은 `touch_presence` 후에 집계해 본인 포함 최소 1명 | `utils/db.py`, `utils/ui.py`, `app.py`, `utils/session.py` |
+| 로그인 전 화면 | `_auth_screen()` 상단 칩 아래에도 같은 배지(첫 방문자가 활성도 확인) | `app.py` |
+| 반응형 | `.sj-live`/`.sj-live-badge` CSS 추가, ≤768px에서는 배지가 둘째 줄 가운데(`order:3`, `flex:1 1 100%`)로 내려가 겹치지 않음 | `utils/ui.py` |
+| 테스트 | `tests/test_presence_header.py` 11개 — 누적 가입자·접속자 집계, `clear_presence` 범위, 앱바 배지 위치(로고<배지<유저칩)·0명일 때 숨김, 로그인 전/후 화면(AppTest), 로그아웃 시 접속자 제거 | `tests/` |
+
 ## 6. 배포 확인 체크리스트
+
+### v3.1.2 추가 확인 (2026-12-17)
+
+1. 로그인 전 화면 상단에 `👥 가입 N명 · 지금 M명 접속` 배지
+2. 로그인 후 헤더 가운데 같은 배지(로고 `RUNEVERYDAY` 왼쪽, 유저칩 오른쪽)
+3. 로그아웃하면 `지금 M명`에서 본인이 빠짐
+4. 하단 푸터 `RUNEVERYDAY · … · v3.1.2`, 좁은 폭에서 배지가 둘째 줄 가운데
 
 ### v3.1.0 추가 확인 (2026-12-16)
 
@@ -114,7 +132,7 @@ python3 -m pytest -q
 4. 하단 푸터 버전이 `v3.1.0`
 
 1. `git push origin main` → Streamlit Cloud가 자동 재배포(Reboot 없이도 새 커밋 반영)
-2. `https://sj-active.streamlit.app` 접속 → 로그인 화면에 `RUNDAY` 표시, `삼지전자` 문구 없음
+2. `https://sj-active.streamlit.app` 접속 → 로그인 화면에 `RUNEVERYDAY` 표시, `삼지전자` 문구 없음
 3. 회원가입 탭에 초대코드 입력칸이 없고 지역/크루 드롭다운이 보임
 4. 🤖 AI 코치 탭: 컨디션·예상 기록·로드맵 렌더
 5. 🗺️ 코스 탭: 지도(타일 로드)·코스 카드 렌더

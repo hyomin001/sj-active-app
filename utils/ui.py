@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RunDay 공용 UI: 테마 CSS와 재사용 HTML 조각.
+"""RunEveryDay 공용 UI: 테마 CSS와 재사용 HTML 조각.
 
 화면 코드(app.py, views/*.py)는 ui.md(ui.xxx(...))로 쓴다(들여쓰기 때문에 HTML이 코드블록으로 깨지지 않게).
 사용자 입력이 들어가는 곳은 반드시 html.escape를 거친다.
@@ -98,16 +98,27 @@ div[data-testid="stMetric"]{ background:#131A1E; border:1px solid var(--line); b
 
 /* ---------- 상단 앱바 / 하단 내비 ---------- */
 .sj-appbar{ display:flex; align-items:center; justify-content:space-between; gap:10px; margin: 0 0 14px 0; }
-.sj-brand{ display:flex; align-items:center; gap:9px; }
+.sj-brand{ display:flex; align-items:center; gap:9px; flex:0 0 auto; }
 .sj-dot{ width:11px; height:11px; border-radius:50%; background:var(--volt); box-shadow:0 0 14px rgba(182,255,59,.9); }
 .sj-logo{ font-weight:900; letter-spacing:.16em; font-size:15px; }
 .sj-sub{ font-size:10.5px; color:var(--muted); letter-spacing:.04em; margin-top:1px; }
 .sj-userchip{
   display:flex; align-items:center; gap:7px; background:#141C20; border:1px solid var(--line);
   border-radius:999px; padding:6px 11px 6px 7px; font-size:12px; white-space:nowrap;
+  flex:0 0 auto;
 }
 .sj-lv{ background:rgba(182,255,59,.16); color:var(--volt); font-weight:900; border-radius:999px;
   padding:3px 8px; font-size:11px; }
+/* 가운데 접속자 배지 — 왼쪽 RUNEVERYDAY 로고와 오른쪽 유저칩 사이에 온다. */
+.sj-live{ flex:1 1 auto; display:flex; align-items:center; justify-content:center; min-width:0; }
+.sj-live-badge{
+  display:inline-flex; align-items:center; gap:6px; white-space:nowrap;
+  background:rgba(182,255,59,.10); border:1px solid rgba(182,255,59,.30); color:var(--volt);
+  border-radius:999px; padding:5px 11px; font-size:11.5px; font-weight:800; letter-spacing:.01em;
+}
+.sj-live-dot{ width:6px; height:6px; border-radius:50%; background:var(--volt);
+  box-shadow:0 0 9px rgba(182,255,59,.9); animation:sj-live-pulse 1.8s ease-in-out infinite; }
+@keyframes sj-live-pulse{ 0%,100%{ opacity:1; transform:scale(1); } 50%{ opacity:.4; transform:scale(.75); } }
 
 div[class*="st-key-mainnav"]{
   position: fixed !important; left: 50% !important; transform: translateX(-50%) !important;
@@ -148,8 +159,11 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
     padding-left: .7rem !important; padding-right: .7rem !important;
     padding-top: .7rem !important; padding-bottom: 5.8rem !important;
   }
-  .sj-appbar{ flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
-  .sj-brand{ min-width: 0; }
+  .sj-appbar{ flex-wrap: wrap; gap: 6px; row-gap: 5px; margin-bottom: 10px; }
+  .sj-brand{ min-width: 0; flex:1 1 auto; }
+  /* 좁은 폭: 로고·유저칩을 첫 줄에 두고 접속자 배지는 둘째 줄 가운데로 내린다(겹침 방지) */
+  .sj-live{ order:3; flex:1 1 100%; justify-content:center; }
+  .sj-live-badge{ padding:4px 10px; font-size:10.5px; gap:5px; }
   .sj-logo{ font-size: 13.5px; letter-spacing: .12em; }
   .sj-sub{ font-size: 9.5px; }
   .sj-userchip{ padding: 4px 9px 4px 6px; font-size: 11px; flex-wrap: wrap; justify-content: flex-end; }
@@ -475,20 +489,40 @@ def esc_br(text) -> str:
     return esc(text).replace("\r\n", "\n").replace("\n", "<br>")
 
 
-def appbar(user: dict, level: dict, unread: int = 0, rival_pending: int = 0) -> str:
+def presence_badge(total_users: int = 0, active_users: int = 0, cls: str = "sj-live-badge") -> str:
+    """'👥 가입 12명 · 지금 3명 접속' 배지(헤더 가운데·로그인 화면 공용).
+
+    두 값이 모두 0이면(아직 못 읽었거나 진짜 0명) 빈 문자열을 돌려 배지를 감춘다.
+    """
+    try:
+        total = max(0, int(total_users or 0))
+        active = max(0, int(active_users or 0))
+    except Exception:
+        return ""
+    if not total and not active:
+        return ""
+    return (f'<span class="{cls}" title="지금 접속: 최근 5분 안에 앱을 연 회원">'
+            f'<span class="sj-live-dot"></span>'
+            f'👥 가입 {total}명 · 지금 {active}명 접속</span>')
+
+
+def appbar(user: dict, level: dict, unread: int = 0, rival_pending: int = 0,
+           total_users: int = 0, active_users: int = 0) -> str:
     grade = level.get("grade", {})
     badge = f'<span class="sj-chip coral">💌 {unread}</span>' if unread else ""
     rival_badge = (f'<span class="sj-chip coral sj-alert" title="홈·클럽 → 라이벌 탭에서 수락할 수 있어요">'
                    f'🔔 라이벌 신청 {int(rival_pending)}건</span>') if rival_pending else ""
+    live_badge = presence_badge(total_users, active_users)
     return f"""
 <div class="sj-appbar">
   <div class="sj-brand">
     <span class="sj-dot"></span>
     <div>
-      <div class="sj-logo">RUNDAY</div>
+      <div class="sj-logo">RUNEVERYDAY</div>
       <div class="sj-sub">누구나 함께 뛰는 오픈 러닝</div>
     </div>
   </div>
+  <div class="sj-live">{live_badge}</div>
   <div class="sj-userchip">
     {rival_badge}
     {badge}
@@ -554,7 +588,7 @@ def level_bar(info: dict, show_exp: bool = True) -> str:
 </div>
 <div class="sj-bar"><i style="width:{info.get('progress',0)*100:.1f}%"></i></div>
 <div class="sj-row" style="margin-top:6px">
-  <span class="sj-muted" style="font-size:11px">{'최고 레벨 달성! RunDay의 전설 👑' if info.get('is_max') else '다음 레벨까지 ' + str(max(0, info.get('exp_needed',0)-info.get('exp_in_level',0))) + ' EXP'}</span>
+  <span class="sj-muted" style="font-size:11px">{'최고 레벨 달성! RunEveryDay의 전설 👑' if info.get('is_max') else '다음 레벨까지 ' + str(max(0, info.get('exp_needed',0)-info.get('exp_in_level',0))) + ' EXP'}</span>
   <span class="sj-muted" style="font-size:11px">총 {info.get('total_exp',0):,} EXP · {info.get('points',0):,} P</span>
 </div>
 """
@@ -665,7 +699,7 @@ def help_guide() -> str:
     return f"""
 <div class="sj-help">
   <div class="sj-row"><span class="sj-chip volt">❓ 도움말</span><span class="sj-muted" style="font-size:11.5px">1분이면 충분해요</span></div>
-  <div class="sj-h2" style="margin:10px 0 2px">RunDay, 이렇게 쓰면 돼요</div>
+  <div class="sj-h2" style="margin:10px 0 2px">RunEveryDay, 이렇게 쓰면 돼요</div>
   <div class="sj-muted" style="font-size:12px">처음 온 러너도 오늘 바로 기록을 남기고 AI 코치에게 피드백을 받을 수 있어요.</div>
   {body}
   <div class="sj-help-tip">💡 팁 · 기록은 하루 여러 번 올려도 되고, 사진·톡방·댓글에도 EXP가 붙어요. 화면이 잠깐 멈춘 것처럼 보일 땐 "불러오는 중이에요..." 표시가 뜨니 기다리면 돼요. 막히면 운영진(관리자)에게 물어보세요.</div>
@@ -960,7 +994,7 @@ def race_track(rows: list[dict], me_id: str = "", limit: int = 10) -> str:
 
 
 # ============================================================
-# RunDay v3.0.0 — 피드 · 코스 · AI 코치 · 오픈 레이스 카드
+# RunEveryDay v3.0.0 — 피드 · 코스 · AI 코치 · 오픈 레이스 카드
 # ============================================================
 def _chip(text: str, cls: str = "") -> str:
     return f'<span class="sj-chip {cls}">{text}</span>'

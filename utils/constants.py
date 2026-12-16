@@ -1,22 +1,28 @@
 # -*- coding: utf-8 -*-
-# 2026-12-16: RunDay v3.1.0 — 전국 시·도 지역 지원 · 내 기록 수정 · COURSE MAP 개선
+# 2026-12-17: RunEveryDay v3.1.2 — 브랜드 RunDay → RunEveryDay(런에브리데이) 전면 변경,
+#   헤더 가운데 접속자 표시('가입 N명 · 지금 M명 접속'), 로그인 화면 적용
+# 2026-12-16: RunEveryDay v3.1.0 — 전국 시·도 지역 지원 · 내 기록 수정 · COURSE MAP 개선
 #   · 지역 목록을 전국 17개 시·도 + 해외/기타로 확장(기존 '수원'·'동탄'·크루 이름은 그대로 호환)
 #   · 내가 올린 러닝 기록 직접 수정(페이스 재계산·EXP 재정산)
 #   · 코스 지도를 시·도 필터·검색·공유 코스/GPX 기록 분리·지도에서 보기로 개편
-# 2026-12-15: RunDay v3.0.0 — 누구나 쓰는 오픈 러닝 플랫폼으로 전환
+# 2026-12-15: RunEveryDay v3.0.0 — 누구나 쓰는 오픈 러닝 플랫폼으로 전환
 #   · 삼지전자 전용 부서 목록(DEPARTMENTS)은 기존 회원 표시 호환용으로만 남기고,
 #     가입·프로필은 지역/크루(REGIONS) 선택 + 자유 입력으로 바뀌었다.
 # 2026-12-06: 부서 목록을 삼지전자 그룹웨어 조직도(gw.samji.com) 실제 부서·팀으로 교체
 # 2026-12-04: 코스/뒤풀이 후보(동탄호수공원 7km·10km, 오산천 억새밭, 기숙사 1.3km 루프 / 고기·뼈해장국·소바) 추가
-"""RunDay 전체에서 공유하는 상수 모음.
+"""RunEveryDay 전체에서 공유하는 상수 모음.
 
 DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 그대로 import 가능).
 """
 
-APP_NAME = "RunDay"
+APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.1.1"
-DEFAULT_INVITE_CODE = "RUNDAY"
+APP_VERSION = "3.1.2"
+# 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
+APP_NAME_KO = "런에브리데이"
+DEFAULT_INVITE_CODE = "RUNEVERYDAY"
+# 브랜드 변경 전(RunDay) 초대코드. 그 코드를 쓰던 사람이 그대로 가입할 수 있게 함께 받아준다.
+LEGACY_INVITE_CODES = ("RUNDAY",)
 # 초대코드는 기본으로 꺼 둔다(오픈 가입). 관리자가 설정에서 켜면 그때만 필요하다.
 INVITE_REQUIRED_DEFAULT = False
 DEFAULT_CHALLENGE_TARGET_KM = 300.0
@@ -310,7 +316,7 @@ GRADES = [
     (45, 69, "하프 정복자", "🏅", "21.0975km도 두렵지 않아요"),
     (70, 89, "4분대 마스터", "⚡", "크루의 진짜 고수"),
     (90, 99, "삼지 레전드", "🔥", "랩에서도 소문난 러너"),
-    (100, 100, "런데이 그랜드마스터", "👑", "RunDay의 정점"),
+    (100, 100, "런에브리데이 그랜드마스터", "👑", "RunEveryDay의 정점"),
 ]
 
 
@@ -449,7 +455,7 @@ BADGES = [
      "stat": "run_count", "op": "gte", "value": 1},
     {"id": "run_25", "name": "러닝 중독", "emoji": "🧲", "cat": "특별", "desc": "러닝 기록 25회",
      "stat": "run_count", "op": "gte", "value": 25},
-    {"id": "early_bird", "name": "얼리어답터", "emoji": "🐤", "cat": "특별", "desc": "RunDay 첫 10명 가입",
+    {"id": "early_bird", "name": "얼리어답터", "emoji": "🐤", "cat": "특별", "desc": "RunEveryDay 첫 10명 가입",
      "stat": "join_order", "op": "lte", "value": 10},
     {"id": "weekend_10", "name": "주말 전사", "emoji": "🗡️", "cat": "특별", "desc": "주말 러닝 10회",
      "stat": "weekend_runs", "op": "gte", "value": 10},
@@ -521,7 +527,7 @@ MISSIONS = [
      "emoji": "❤️", "verify": "manual", "exp": 60, "point": 30},
     {"id": "route", "title": "새 코스 도전", "desc": "추천 코스 중 한 곳을 골라 달려보세요.",
      "emoji": "🗺️", "verify": "manual", "exp": 60, "point": 30},
-    {"id": "invite", "title": "러너 친구에게 RunDay 알려주기", "desc": "함께 뛸 친구에게 링크를 공유해보세요.",
+    {"id": "invite", "title": "러너 친구에게 RunEveryDay 알려주기", "desc": "함께 뛸 친구에게 링크를 공유해보세요.",
      "emoji": "🤝", "verify": "manual", "exp": 60, "point": 30},
     {"id": "stamp", "title": "정산 문구 복사해보기", "desc": "N빵 정산기를 한 번 써보세요.",
      "emoji": "🧾", "verify": "manual", "exp": 60, "point": 30},

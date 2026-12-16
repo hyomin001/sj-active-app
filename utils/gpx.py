@@ -27,7 +27,7 @@ MAX_ELEV_GAIN_M = 20000               # 고도 획득 상한(비정상 파일 �
 
 EARTH_RADIUS_M = 6371008.8
 # 타임존 표기가 없는 GPX time(예: 2026-12-15T23:30:00)은 기기 로컬 시각으로 쓰인 경우가 많다.
-# RunDay 사용자는 한국 시간대이므로 KST로 해석한다(UTC로 보면 날짜가 하루 앞당겨져 폼 범위를 벗어난다).
+# RunEveryDay 사용자는 한국 시간대이므로 KST로 해석한다(UTC로 보면 날짜가 하루 앞당겨져 폼 범위를 벗어난다).
 KST = timezone(timedelta(hours=9), "KST")
 
 

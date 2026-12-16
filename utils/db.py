@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""RunDay MongoDB 데이터 계층.
+"""RunEveryDay MongoDB 데이터 계층.
 
 - 연결 정보는 Streamlit secrets의 MONGO_URI / MONGO_DB_NAME 에서 읽는다.
 - DB 이름 기본값은 "sj_active" (기존 hellini_routine 등 다른 앱과 완전 분리).
@@ -38,6 +38,7 @@ from utils.constants import (
     HOF_KM,
     HOF_LABELS,
     INVITE_REQUIRED_DEFAULT,
+    LEGACY_INVITE_CODES,
     MISSION_BY_ID,
     MISSIONS,
     REGIONS,
@@ -237,7 +238,7 @@ def init_indexes():
     db.race_records.create_index([("event", ASCENDING), ("time_sec", ASCENDING)])
     db.race_records.create_index([("user_id", ASCENDING), ("race_date", DESCENDING)])
     db.race_records.create_index([("status", ASCENDING), ("created_at", DESCENDING)])
-    # RunDay v3: 코스 공유 · 오픈 레이스 · 기록 응원/댓글
+    # RunEveryDay v3: 코스 공유 · 오픈 레이스 · 기록 응원/댓글
     db.courses.create_index([("created_at", DESCENDING)])
     db.courses.create_index([("public", ASCENDING), ("created_at", DESCENDING)])
     db.courses.create_index([("user_id", ASCENDING), ("created_at", DESCENDING)])
@@ -256,8 +257,16 @@ def invite_code() -> str:
 
 
 def invite_code_ok(code: str) -> bool:
-    """대소문자·공백 무관하게 초대코드를 검사한다."""
-    return (code or "").strip().upper() == invite_code().strip().upper()
+    """대소문자·공백 무관하게 초대코드를 검사한다.
+
+    브랜드 변경 전 코드('RUNDAY')도 계속 통하게 LEGACY_INVITE_CODES를 함께 본다.
+    """
+    given = (code or "").strip().upper()
+    if not given:
+        return False
+    accepted = {invite_code().strip().upper(), DEFAULT_INVITE_CODE.strip().upper()}
+    accepted.update(c.strip().upper() for c in LEGACY_INVITE_CODES)
+    return given in accepted
 
 
 @_read_cached(SETTING_CACHE_TTL)
@@ -808,6 +817,31 @@ def touch_presence(user: dict):
 def active_user_count(minutes: int = 5) -> int:
     cutoff = _now() - timedelta(minutes=minutes)
     return get_db().presence.count_documents({"last_seen": {"$gte": cutoff}})
+
+
+def total_user_count() -> int:
+    """누적 가입자 수(탈퇴·삭제 계정은 users에서 지워지므로 사실상 현재 회원 수).
+
+    헤더 표시용이라 DB가 잠깐 흔들려도 화면이 깨지지 않도록 0으로 넘긴다.
+    """
+    try:
+        return int(get_db().users.count_documents({}))
+    except Exception:
+        return 0
+
+
+def clear_presence(user_id) -> None:
+    """접속 현황에서 그 회원을 즉시 지운다(로그아웃 시 5분을 기다리지 않게).
+
+    접속 현황은 화면 표시용이라 실패해도 로그아웃·세션 정리를 막지 않는다.
+    """
+    uid = str(user_id or "").strip()
+    if not uid:
+        return
+    try:
+        get_db().presence.delete_one({"user_id": uid})
+    except Exception:
+        pass
 
 
 # ============================================================
@@ -1940,7 +1974,7 @@ def perfect_month_attendance(user_id) -> bool:
 # ============================================================
 # 일반 투표 (polls)
 # ============================================================
-SYSTEM_USER = {"id": "system", "nickname": "RunDay 운영진", "department": "운영"}
+SYSTEM_USER = {"id": "system", "nickname": "RunEveryDay 운영진", "department": "운영"}
 
 
 def _poll_voter_hash(user_id) -> str:
@@ -3198,7 +3232,7 @@ def recent_activity(limit: int = 8) -> list:
 
 
 # ============================================================
-# RunDay v3.0.0 — 러닝 지도 · 코스 공유 · 피드 응원 · 오픈 레이스 · 목표 대회
+# RunEveryDay v3.0.0 — 러닝 지도 · 코스 공유 · 피드 응원 · 오픈 레이스 · 목표 대회
 # ============================================================
 MAX_ROUTE_POINTS = 600
 

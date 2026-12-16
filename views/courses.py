@@ -182,10 +182,10 @@ def _run_list(user: dict, runs: list, entries: list) -> None:
 
 
 def _pin_courses(province: str, query: str) -> None:
-    """RunDay 추천 코스(핀) — 지역별 기본 코스도 시·도 필터에 맞춰 보여준다."""
+    """RunEveryDay 추천 코스(핀) — 지역별 기본 코스도 시·도 필터에 맞춰 보여준다."""
     picks = [c for c in COURSES if province_matches(c["area"], province)
              and (not query or query in c["name"] or query in c["area"])][:8]
-    with st.expander(f"📍 RunDay 추천 코스 (핀 코스) · {len(picks)}개", expanded=False):
+    with st.expander(f"📍 RunEveryDay 추천 코스 (핀 코스) · {len(picks)}개", expanded=False):
         if not picks:
             st.caption("이 시·도에 등록된 추천 코스는 아직 없어요. 직접 코스를 공유해보세요!")
             return

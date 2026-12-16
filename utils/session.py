@@ -291,9 +291,11 @@ def restore() -> bool:
 
 
 def end() -> None:
-    """로그아웃: DB 토큰 폐기 + 쿠키 삭제 예약 + 세션 정리."""
+    """로그아웃: DB 토큰 폐기 + 접속 현황에서 제거 + 쿠키 삭제 예약 + 세션 정리."""
     token = current_token()
     db.revoke_session(token)
+    # '지금 M명 접속'이 로그아웃한 본인을 계속 세지 않도록 바로 지운다
+    db.clear_presence((st.session_state.get("user") or {}).get("id"))
     if token:
         st.session_state[_REVOKED_KEY] = token
     clear()
@@ -306,6 +308,7 @@ def end() -> None:
 def end_all(user_id) -> None:
     """비밀번호 변경/재설정: 그 회원의 모든 토큰을 폐기하고 이 브라우저 쿠키도 지운다."""
     db.revoke_all_sessions(user_id)
+    db.clear_presence(user_id)
     token = current_token()
     if token:
         st.session_state[_REVOKED_KEY] = token
