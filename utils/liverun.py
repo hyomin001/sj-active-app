@@ -1,5 +1,18 @@
 # -*- coding: utf-8 -*-
-"""실시간 러닝 측정 — GPS 추적 · 실시간 미니 지도 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.2).
+"""실시간 러닝 측정 — GPS 추적 · 실시간 미니 지도 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.3).
+
+v3.2.3 — '저장하고 있어요…'에서 멈추던 버그와 그에 딸린 임시 기록 유실을 고쳤다.
+------------------------------------------------------------------------------
+Streamlit Community Cloud는 앱을 **sandbox iframe**(`/~/+/`, sandbox 속성에 allow-top-navigation 없음)
+안에 넣어 서빙한다. v3.2.2까지는 저장할 때 최상위 문서(`window.parent`)를 이동시켰는데,
+그 이동은 브라우저가 sandbox 권한 부족으로 막아 버려(SecurityError) `saving` 화면만 남고
+아무 일도 일어나지 않았다. 이제는 **앱 문서 자신**을 쿼리와 함께 다시 연다(자기 이동은 항상 허용).
+이동이 늦거나 막히면 8초 뒤 안내, 15초 뒤 [다시 저장 시도]·[GPX로 내려받기]가 나타난다.
+
+또한 v3.2.2는 저장 버튼에서 곧바로 localStorage draft에 `savedAt`을 찍었고 `loadDraft()`가
+그 표시를 보고 임시 기록을 지워 버려서, 위 멈춤과 겹치면 뛴 기록이 통째로 사라졌다.
+이제 임시 기록은 **서버 저장이 확인된 뒤**(Python `clear_draft`)에만 지우고, 예전 버전이
+`savedAt`을 찍어 둔 draft도 지우지 않고 복구할 수 있게 그대로 남긴다.
 
 v3.2.2: '정밀 위치(정확한 위치)' 켜는 방법을 두 곳에 넣었다 — ① 러닝 탭 주의사항 카드의
 접었다 펴는 `<details>` 안내 ② 측정 중 '신호 약함(acc > 100m)' 배너의 `❓ 켜는 법` 토글.
@@ -38,8 +51,8 @@ import streamlit.components.v1 as components
 
 from utils import db, logic
 
-# 오버레이 DOM 구조(배너 안내 토글)가 바뀌면 올린다 — 부모 문서에 남은 옛 오버레이를 버리고 새로 그린다.
-LIVE_VERSION = "3"
+# 오버레이 DOM 구조(배너 안내 토글·저장 대기 안내)가 바뀌면 올린다 — 부모 문서에 남은 옛 오버레이를 버리고 새로 그린다.
+LIVE_VERSION = "4"
 
 # ---- 수집·저장 규칙(브라우저 JS와 같은 값 — 양쪽 테스트로 맞춘다) ----
 ACC_GOOD_M = 30.0         # 이 안쪽이면 배지 '정밀'
@@ -60,6 +73,7 @@ PARAM_PREFIX = "lr"
 PARAM_COURSE = "lrc"
 PARAM_SHARE = "lrs"
 PARAM_CHUNK = 2500         # 쿼리 한 칸 최대 길이(프록시 URL 길이 한도 안쪽)
+MAX_URL_LEN = 8000         # 저장 결과를 싣는 URL 전체 한도 — 넘으면 좌표를 더 솎아 낸다
 DEFAULT_COURSE = "실시간 측정"
 
 # ---- 실시간 미니 지도(Leaflet) — 부모 문서에 동적으로 불러온다 ----
@@ -385,6 +399,13 @@ def _param_keys() -> list[str]:
     return [PARAM_COUNT, PARAM_COURSE, PARAM_SHARE]
 
 
+def _param_present(params, key: str) -> bool:
+    try:
+        return key in params
+    except TypeError:
+        return bool(params.get(key))
+
+
 def normalize_payload(raw: Optional[dict]) -> Optional[dict]:
     """전달받은 값을 저장 가능한 형태로 다듬는다(이상값·시계 오차 방어)."""
     if not isinstance(raw, dict):
@@ -618,6 +639,9 @@ _CSS = """
  background:rgba(19,26,30,.97);border:1px solid rgba(255,201,58,.5);color:#FFE9B0;font-size:12px;
  font-weight:700;padding:10px 14px;border-radius:12px;max-width:86%;text-align:center;
  box-shadow:0 10px 30px rgba(0,0,0,.5);pointer-events:none;z-index:2;}
+#sj-live-root .sjlv-savewait{display:none;flex-direction:column;gap:8px;width:100%;max-width:420px;
+ padding:4px 18px 0;}
+#sj-live-root .sjlv-savewait[data-shown="1"]{display:flex;}
 """
 
 _TPL = """
@@ -639,6 +663,7 @@ _TPL = """
     <div class="sjlv-draft" data-el="draft" style="display:none">
       <div class="sjlv-draft-t">🔄 이어서 측정할 기록이 있어요</div>
       <div class="sjlv-draft-v" data-el="draftv"></div>
+      <div class="sjlv-tiny" data-el="draftnote" style="display:none;text-align:left"></div>
       <div class="sjlv-row">
         <button class="sjlv-btn primary" data-act="resume">▶ 이어서 측정</button>
         <button class="sjlv-btn" data-act="draftsave">💾 여기서 저장</button>
@@ -721,15 +746,38 @@ _TPL = """
 <div class="sjlv-screen" data-screen="saving">
   <div class="sjlv-lockmain">
     <div style="font-weight:900;font-size:18px">저장하고 있어요…</div>
-    <div class="sjlv-tiny">잠시 뒤 기록 화면으로 돌아갑니다. 이 화면을 닫지 마세요.</div>
+    <div class="sjlv-tiny" data-el="savetip">잠시 뒤 기록 화면으로 돌아갑니다. 이 화면을 닫지 마세요.</div>
+    <div class="sjlv-savewait" data-el="savewait" style="display:none">
+      <div class="sjlv-tiny" data-el="savewaitmsg"></div>
+      <button class="sjlv-btn primary" data-act="saveretry" type="button">🔁 저장 다시 시도</button>
+      <button class="sjlv-btn" data-act="savegpx" type="button">📥 GPX 파일로 내려받기</button>
+      <div class="sjlv-tiny">기록은 휴대폰에 <b>임시 저장</b>돼 있어요. 이 화면을 닫거나 새로고침해도 잃지 않고,
+        러닝 탭의 <b>이어서 측정할 기록</b>에서 다시 저장할 수 있어요.</div>
+    </div>
   </div>
 </div>
 <div class="sjlv-toast" data-el="toast" style="display:none"></div>
 """
 
 _CONTROLLER = r"""
-var P = window.parent, D = P.document, N = P.navigator;
+/* 이 코드는 앱 문서(app iframe `/~/+/`)의 realm에서 돈다 → window가 곧 앱 문서다.
+   Streamlit Cloud는 앱을 sandbox iframe에 넣어 서빙하므로 최상위 문서(parent) 이동은
+   브라우저가 막는다(allow-top-navigation 없음). 그래서 오버레이도 앱 문서에 그리고,
+   저장할 때도 앱 문서 자신을 다시 연다(자기 이동은 항상 허용). */
+var P = window, D = document, N = navigator;
 var KEY = '__sjLiveRun';
+
+/* v3.2.2 이하 버전은 오버레이를 최상위 문서에 심었다 — 남아 있으면 걷어 낸다(저장 멈춤 화면 포함) */
+(function sweepLegacy(){
+  try {
+    var T = window.parent;
+    if (!T || T === window || !T.document) return;
+    var r = T.document.getElementById('sj-live-root'); if (r && r.parentNode) r.parentNode.removeChild(r);
+    var s = T.document.getElementById('sj-live-style'); if (s && s.parentNode) s.parentNode.removeChild(s);
+    try { delete T.__sjLiveRun; } catch (e) { T.__sjLiveRun = null; }
+  } catch (e) {}
+})();
+
 var old = P[KEY];
 if (old && old.version === CONF.v) {
   if (old.nonce === CONF.nonce) { old.ensure(); return; }
@@ -742,7 +790,8 @@ var state = {
   points: [], distanceM: 0, spikes: 0, dropped: 0, resets: 0, spikeStreak: 0,
   watchId: null, wake: null, timer: null, lastDraftAt: 0, lastAcc: null,
   hiddenAt: 0, toastTimer: null, discardArmed: 0, holdTimer: null,
-  screen: 'start', hasPos: false, lastPos: null, mapZoomed: false, mapMode: null
+  screen: 'start', hasPos: false, lastPos: null, mapZoomed: false, mapMode: null,
+  saveUrl: '', saveTries: 0, saveTimer: null
 };
 var map = null, mapOk = false, meMarker = null, accCircle = null, trackLine = null;
 
@@ -812,12 +861,14 @@ function currentPace(nowS){
   if (d < 5 || dt <= 0) return null;
   return dt / (d / 1000);
 }
-function decimate(){
+function decimate(limit){
   var pts = state.points, n = pts.length, out = [];
+  var maxP = Math.max(2, limit || CONF.maxPoints);
   if (!n) return out;
-  var stride = Math.max(1, Math.ceil(n / CONF.maxPoints));
-  for (var i = 0; i < n; i += stride) out.push(pts[i]);
-  if (out[out.length-1] !== pts[n-1]) out.push(pts[n-1]);
+  if (n <= maxP) return pts.slice(0);
+  var step = (n - 1) / (maxP - 1);
+  for (var i = 0; i < maxP; i++) out.push(pts[Math.round(i * step)]);
+  out[0] = pts[0]; out[out.length - 1] = pts[n - 1];
   return out;
 }
 
@@ -837,7 +888,9 @@ function loadDraft(){
   var d = null;
   try { d = JSON.parse(raw); } catch (e) { lsDel(); return null; }
   if (!d || !d.at) { lsDel(); return null; }
-  if (d.savedAt) { lsDel(); return null; }
+  /* v3.2.2 예전 버전은 저장 버튼에서 savedAt을 찍었고 그 표시만 보고 임시 기록을 지워 버렸다.
+     서버 저장이 확인되지 않은 기록일 수 있으므로 지우지 않고 복구할 수 있게 그대로 살린다
+     (서버 저장이 끝나면 Python의 clear_draft가 지운다). */
   if ((Date.now() - d.at) / 1000 > CONF.draftTtl) { lsDel(); return null; }
   if ((d.el || 0) < 10 && (d.dm || 0) < 30) { lsDel(); return null; }
   return d;
@@ -1148,8 +1201,8 @@ function more(){
 }
 
 /* ---------- 결과 전달(앱으로 돌아가기) ---------- */
-function buildQuery(){
-  var pts = decimate();
+function buildQuery(limit){
+  var pts = decimate(limit);
   var la = pts.length ? Math.round(pts[0].la * 1e5) : 0;
   var lo = pts.length ? Math.round(pts[0].lo * 1e5) : 0;
   var parts = [], pla = la, plo = lo, pt = 0;
@@ -1178,13 +1231,96 @@ function buildQuery(){
   return params.join('&');
 }
 function save(){
-  var query = buildQuery();
-  var draft = null;
-  try { draft = JSON.parse(lsGet() || 'null'); } catch (e) {}
-  if (draft) { draft.savedAt = Date.now(); lsSet(JSON.stringify(draft)); }
+  if (!state.startedMs) { toast('저장할 측정 기록이 없어요. 먼저 측정을 시작해 주세요.'); return; }
+  if (state.frozenMs === null) state.frozenMs = elapsedMs();
+  var query = '';
+  try { query = queryWithinBudget(); } catch (e) { query = ''; }
+  if (!query) { toast('저장할 측정 기록을 만들지 못했어요. 잠시 뒤 다시 시도해 주세요.'); return; }
+  /* 저장이 확인되기 전에는 localStorage의 임시 기록을 절대 지우거나 savedAt을 찍지 않는다.
+     (서버 저장이 끝나면 Python이 clear_draft로 지운다 — 여기서 지우면 멈춤 사고 때 기록이 사라진다) */
   setScreen('saving');
-  var base = P.location.origin + P.location.pathname;
-  P.location.href = base + '?' + query;
+  state.saveUrl = location.origin + location.pathname + '?' + query;
+  state.saveTries = 0;
+  armSaveWatch();
+  goSave();
+}
+/* 저장 결과를 실어 앱을 다시 연다 — URL 한도(CONF.maxUrl)를 넘으면 좌표를 더 솎아 낸다 */
+function queryWithinBudget(){
+  var limits = [CONF.maxPoints, 200, 120, 60], q = '';
+  for (var i = 0; i < limits.length; i++) {
+    q = buildQuery(limits[i]);
+    if (q.length <= CONF.maxUrl || i === limits.length - 1) return q;
+  }
+  return q;
+}
+function goSave(){
+  if (!state.saveUrl) return false;
+  state.saveTries++;
+  /* ① 앱 문서 자신을 다시 연다 — Streamlit Cloud의 sandbox iframe에서도 허용되는 이동 */
+  try { location.href = state.saveUrl; return true; } catch (e) {}
+  /* ② 앱이 최상위로 열린 환경(로컬 실행·다른 호스트)이면 최상위 이동도 시도한다 */
+  try { if (window.top && window.top !== window) { window.top.location.href = state.saveUrl; return true; } } catch (e) {}
+  try { window.parent.location.href = state.saveUrl; return true; } catch (e) {}
+  showSaveWait(true);
+  return false;
+}
+/* 이동이 늦거나 막혔을 때 — 8초 뒤 안내, 15초 뒤 다시 시도/GPX 내려받기 버튼 */
+function armSaveWatch(){
+  if (state.saveTimer) clearTimeout(state.saveTimer);
+  state.saveTimer = setTimeout(function(){
+    state.saveTimer = null;
+    if (state.screen !== 'saving') return;
+    showSaveWait(false);
+    state.saveTimer = setTimeout(function(){
+      state.saveTimer = null;
+      if (state.screen === 'saving') showSaveWait(true);
+    }, 7000);
+  }, 8000);
+}
+function showSaveWait(stuck){
+  var box = el('savewait'), msg = el('savewaitmsg'), tip = el('savetip');
+  if (tip) {
+    tip.textContent = stuck
+      ? '화면 이동이 막혔어요. 기록은 지워지지 않고 휴대폰에 임시 저장돼 있어요.'
+      : '앱을 다시 여는 중이에요. 기다려도 안 되면 아래 버튼을 눌러 주세요.';
+  }
+  if (box) { box.style.display = 'flex'; box.setAttribute('data-shown', '1'); }
+  if (msg) msg.textContent = stuck
+    ? '저장 화면으로 넘어가지 못했어요. 아래에서 다시 시도하거나 GPX로 내려받아 두세요.'
+    : '연결이 평소보다 느려요. 조금만 더 기다려 주세요.';
+}
+/* 저장이 오래 막혔 때의 마지막 대피름 — 지금까지 측정한 좌표를 GPX 1.1 파일로 내려받는다
+   (러닝 탭 ➕ 기록에서 GPX 업로드로 그대로 저장할 수 있다) */
+function downloadGpx(){
+  var pts = state.points || [];
+  if (pts.length < 2) { toast('내려받을 좌표가 없어요.'); return false; }
+  var head = '<?xml version="1.0" encoding="UTF-8"?>\n' +
+    '<gpx version="1.1" creator="RunEveryDay" xmlns="http://www.topografix.com/GPX/1/1">\n' +
+    '<trk><name>실시간 측정</name><trkseg>\n';
+  var body = '';
+  for (var i = 0; i < pts.length; i++) {
+    var p = pts[i];
+    var when = '';
+    try { when = '<time>' + new Date(state.startedMs + p.t * 1000).toISOString() + '</time>'; } catch (e) {}
+    body += '<trkpt lat="' + Number(p.la).toFixed(6) + '" lon="' + Number(p.lo).toFixed(6) + '">' + when + '</trkpt>\n';
+  }
+  var xml = head + body + '</trkseg></trk></gpx>\n';
+  try {
+    var blob = new Blob([xml], {type: 'application/gpx+xml'});
+    var url = (P.URL || URL).createObjectURL(blob);
+    var a = D.createElement('a');
+    var dn = new Date(), dj = dn.getFullYear() + '-' + ('0' + (dn.getMonth() + 1)).slice(-2) + '-' + ('0' + dn.getDate()).slice(-2);
+    a.href = url; a.download = 'runeveryday-gps-' + dj + '.gpx';
+    a.style.display = 'none';
+    (D.body || D.documentElement).appendChild(a);
+    a.click();
+    setTimeout(function(){ try { a.parentNode.removeChild(a); (P.URL || URL).revokeObjectURL(url); } catch (e) {} }, 4000);
+    toast('GPX 파일로 내려받았어요. ➕ 기록에서 올리면 그대로 저장돼요.');
+    return true;
+  } catch (e) {
+    toast('이 브라우저에서는 GPX 내려받기를 지원하지 않아요.');
+    return false;
+  }
 }
 function discard(){
   if (!state.discardArmed) {
@@ -1240,6 +1376,8 @@ function onClick(ev){
   if (act === 'stop') { finish(); return; }
   if (act === 'more') { more(); return; }
   if (act === 'save') { save(); return; }
+  if (act === 'saveretry') { showSaveWait(false); goSave(); return; }
+  if (act === 'savegpx') { downloadGpx(); return; }
   if (act === 'discard') { discard(); return; }
 }
 function onHoldDown(ev){
@@ -1260,6 +1398,15 @@ function showDraft(d){
   if (v) {
     var km = ((d.dm || 0) / 1000).toFixed(2);
     v.textContent = '달린 거리 ' + km + 'km · ' + fmtTime((d.el || 0) * 1000) + ' (최근 ' + Math.round((Date.now() - d.at) / 60000) + '분 전까지)';
+  }
+  var note = el('draftnote');
+  if (note) {
+    if (d.savedAt) {
+      note.textContent = '※ 예전에 저장을 시도한 기록이에요. [나의 기록]에 없다면 [여기서 저장]으로 다시 저장해 주세요.';
+      note.style.display = 'block';
+    } else {
+      note.style.display = 'none';
+    }
   }
 }
 function resumeDraft(){
@@ -1284,7 +1431,9 @@ function draftSaveNow(){
     state.points = d.pts.map(function(p){ return {la:p[0], lo:p[1], t:p[2], acc:null}; });
   }
   state.distanceM = d.dm || 0;
-  state.startedMs = Date.now() - ms;
+  /* 임시 기록은 시작 시각(at)을 절대값으로 갖고 있다 — 저장하면 그 시각으로 기록된다
+     (새로고침 뒤 '여기서 저장'해도 뛴 시간대가 그대로 남게) */
+  state.startedMs = (d.at && isFinite(d.at) && d.at > 0) ? Math.round(d.at) : (Date.now() - ms);
   state.pausedMs = 0;
   state.frozenMs = ms;
   if (el('dkm')) el('dkm').textContent = km.toFixed(2);
@@ -1413,6 +1562,7 @@ def panel_html(user: dict, nonce: int) -> str:
         "resetAfter": SPIKE_RESET_AFTER,
         "maxPoints": MAX_ROUTE_POINTS,
         "chunk": PARAM_CHUNK,
+        "maxUrl": MAX_URL_LEN,
         "pCount": PARAM_COUNT,
         "pPrefix": PARAM_PREFIX,
         "pCourse": PARAM_COURSE,
@@ -1461,8 +1611,20 @@ def handle_return(user: dict) -> bool:
         params = st.query_params
     except Exception:
         return False
+    from utils.flash import flash  # 순환 import 방지
     payload = pending_from_query(params)
     if not payload:
+        # lrn이 실려 왔는데 읽지 못한 경우(URL이 잘리거나 형식이 깨짐) — 조용히 넘기지 않고 알려 준다.
+        # 임시(localStorage) 기록은 건드리지 않았으므로 러닝 탭에서 다시 저장할 수 있다.
+        if _param_present(params, PARAM_COUNT):
+            for key in _param_keys() + [f"{PARAM_PREFIX}{i}" for i in range(200)]:
+                try:
+                    if key in st.query_params:
+                        del st.query_params[key]
+                except Exception:
+                    pass
+            flash("실시간 측정 결과를 읽지 못했어요. 러닝 탭의 '이어서 측정할 기록'에서 다시 저장해 주세요.",
+                  "error")
         return False
     # 측정 값만 지운다(다른 쿼리 파라미터는 그대로 둔다) — 같은 기록이 두 번 저장되지 않게
     for key in _param_keys() + [f"{PARAM_PREFIX}{i}" for i in range(200)]:
@@ -1476,7 +1638,7 @@ def handle_return(user: dict) -> bool:
     st.session_state["live_run_panel"] = False
     if ok:
         st.session_state["last_run_id"] = rid
+        # 서버 저장이 확인된 뒤에만 브라우저의 임시 기록을 지운다(그 전에는 절대 건드리지 않는다)
         clear_draft(user)
-    from utils.flash import flash  # 순환 import 방지
     flash(msg + (" · 실시간 측정 기록으로 저장했어요" if ok else ""), "success" if ok else "error")
     return True

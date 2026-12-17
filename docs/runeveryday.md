@@ -168,7 +168,45 @@ python3 -m pytest -q
 
 실브라우저(Playwright 430×900, 로컬 mongomock)로 ① 주의사항 카드 토글이 접힌 상태 → 눌러 펼침 ② 정확도 ±2000m로 측정 → `±2000m · 신호 약함` 배너 + `❓ 켜는 법` → 펼침 ③ 펼친 상태에서도 `🔒 화면 잠금`·`⏹️ 달리기 종료` 버튼이 화면 안(430×900)에 그대로 보이는지 확인했다.
 
+## 5-5. v3.2.3 변경 (2026-12-18) — '저장하고 있어요…'에서 멈추던 버그 · 임시 기록 유실 수정
+
+**증상**: 실시간 GPS 측정을 마치고 `저장하기`를 누르면 `저장하고 있어요…` 화면에서 2분 넘게 넘어가지 않음(모바일). 그 상태로 새로고침하면 방금 뛴 기록이 임시 저장(localStorage)에서도 사라져 완전히 유실.
+
+**원인 1 (저장 멈춤)**: Streamlit Community Cloud는 앱을 sandbox iframe(`https://sj-active.streamlit.app/~/+/`, sandbox 속성에 `allow-top-navigation` 없음)에 넣어 서빙한다. v3.2.2의 `save()`는 최상위 문서(`window.parent`)를 이동시켜 결과를 전달했는데, 브라우저가 이 이동을 sandbox 권한 부족으로 막아 버렸다(`Unsafe attempt to initiate navigation … the flag of 'allow-top-navigation' … is not set` → `Failed to set the 'href' property on 'Location' … does not have permission`). `setScreen('saving')`은 이미 실행된 뒤라 예외가 나도 화면은 그대로 남았다. URL 길이·프록시 문제가 아니었다.
+
+**원인 2 (임시 기록 유실)**: `save()`가 서버 저장 전에 `draft.savedAt = Date.now()`를 찍었고, `loadDraft()`가 `if (d.savedAt) { lsDel(); return null; }`로 그 표시만 보고 임시 기록을 지웠다. 멈춤과 겹치면 "서버 저장 0 + 임시 기록 삭제"가 됐다.
+
+| 영역 | 내용 | 파일 |
+| --- | --- | --- |
+| 오버레이 호스트 | 오버레이·스타일을 **앱 문서**(`document`)에 그린다(예전엔 최상위 문서). 코드가 도는 realm도 앱 문서라 `process`·`location`·`localStorage`가 모두 앱 기준이 되고, 앱이 다시 열릴 때 화면이 문서와 함께 사라진다 | `utils/liverun.py` `_CONTROLLER` (`var P = window, D = document, N = navigator;`) |
+| 저장 전달 | **앱 문서 자신**을 쿼리와 함께 다시 연다(`location.href = location.origin + location.pathname + '?' + query`) — sandbox iframe에서도 항상 허용되는 자기 이동. 최상위 이동은 try/catch 대비책으로만 남긴다 | `_CONTROLLER` `save()`·`goSave()` |
+| URL 길이 방어 | 쿼리가 `MAX_URL_LEN=8000`자를 넘으면 좌표를 400→200→120→60점으로 단계적으로 솎아 낸다 | `queryWithinBudget()`·`buildQuery(limit)`·`decimate(limit)`, `MAX_URL_LEN` |
+| 안전망 | 이동이 안 되면 **8초 뒤** "연결이 평소보다 느려요" 안내, **15초 뒤** `🔁 저장 다시 시도`·`📥 GPX 파일로 내려받기`(브라우저에서 GPX 1.1 생성 → `➕ 기록`에서 업로드 저장) 버튼과 "기록은 임시 저장돼 있어요" 안내 | `_TPL`(saving 화면), `_CSS` `.sjlv-savewait`, `armSaveWatch()`·`showSaveWait()`·`downloadGpx()` |
+| 임시 기록 보존 | `save()`는 localStorage를 **건드리지 않는다**(savedAt 기록·삭제 제거). 삭제는 서버 저장 성공 뒤 Python `clear_draft()`에서만. 예전 버전이 `savedAt`을 찍어 둔 draft도 지우지 않고 `이어서 측정할 기록` 카드에 "※ 예전에 저장을 시도한 기록이에요…" 안내와 함께 복구할 수 있게 남긴다 | `_CONTROLLER` `save()`·`loadDraft()`·`showDraft()` |
+| 복구 시각 | `여기서 저장`으로 임시 기록을 저장하면 시작 시각을 draft의 절대 시각(`at`)으로 쓴다(새로고침 뒤 저장해도 뛴 시간대가 남는다) | `draftSaveNow()` |
+| 깨진 URL 안내 | `lrn`이 실려 왔는데 읽지 못하면 조용히 넘기지 않고 "실시간 측정 결과를 읽지 못했어요. 러닝 탭의 '이어서 측정할 기록'에서 다시 저장해 주세요." 알림 + 쿼리 정리 | `liverun.handle_return()` |
+| 캐시 무효화 | `LIVE_VERSION` `"3"` → `"4"`. 새 코드가 뜰 때 최상위 문서에 남은 옛 오버레이(멈춘 저장 화면)를 걷어 낸다 | `LIVE_VERSION`, `sweepLegacy()` |
+| 테스트 | `tests/test_liverun.py` +8개 — 오버레이가 앱 문서에 그려지는지·최상위 문서 코드 제거, 저장이 앱 문서 자신을 여는지(최상위 이동은 대비책), 저장 버튼이 draft를 지우거나 savedAt을 찍지 않는지, `clear_draft`가 서버 성공 뒤에만 불리는지, savedAt draft 복구 유지, 8/15초 안전망·GPX 대피로, URL 예산, 깨진 lrn 알림(AppTest) | `tests/test_liverun.py` |
+
+```
+python3 -m pytest -q
+404 passed
+```
+
+실브라우저(Playwright 430×900, 로컬 mongomock + 실서비스)로 확인:
+- 로컬: 실시간 측정 36초·0.21km → `저장하기` → 앱이 `?lrn=…`으로 다시 열리고 `0.2km 기록 완료! +27 EXP · 실시간 측정 기록으로 저장했어요` + AI 코치 피드백 카드, **서버 저장 뒤에만** localStorage 임시 기록 삭제.
+- 로컬(사고 재현): `savedAt`이 찍힌 draft를 심고 새로고침 → `🔄 이어서 측정할 기록이 있어요 (0.81km · 05:00)` + 복구 안내 → `여기서 저장` → `0.8km 기록 완료! +33 EXP · 실시간 측정 기록으로 저장했어요`.
+- 로컬(안전망): 문서 이동을 취소시킨 상태 → 8초 뒤 "연결이 평소보다 느려요", 15초 뒤 "저장 화면으로 넘어가지 못했어요" + `🔁 다시 시도`·`📥 GPX 파일로 내려받기`(GPX 1.1, trkpt 11개) 정상.
+- 실서비스: 아래 v3.2.3 확인 항목 참고(실측 → 저장 → 기록 생성 → 테스트 기록 삭제 → 로그아웃).
+
 ## 6. 배포 확인 체크리스트
+
+### v3.2.3 추가 확인 (2026-12-18)
+
+1. 실시간 측정 → 종료 → `저장하기` → `저장하고 있어요…`에서 곧바로 러닝 화면으로 돌아오고 `… 실시간 측정 기록으로 저장했어요` 플래시 + AI 코치 피드백 카드가 뜬다
+2. 저장이 끝나면 러닝 탭 `📡 실시간 측정`의 `이어서 측정할 기록` 카드가 다시 뜨지 않는다(임시 기록 삭제)
+3. (사고 복구) 저장 전에 새로고침해도 임시 기록이 남아 `🔄 이어서 측정할 기록이 있어요` → `여기서 저장`으로 저장된다
+4. 하단 푸터 `v3.2.3`
 
 ### v3.2.2 추가 확인 (2026-12-17)
 

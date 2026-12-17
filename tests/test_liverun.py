@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""실시간 측정(v3.2.2) 테스트 — 거리·페이스 계산, 좌표 필터(정확도·튐·흔들림),
+"""실시간 측정(v3.2.3) 테스트 — 거리·페이스 계산, 좌표 필터(정확도·튐·흔들림),
 저장 연계(db.save_run·EXP·경로), 주의사항·정밀 위치 안내 문구, 잠금·화면 꺼짐 방지·실시간 미니 지도 UI를 검증한다.
 
 브라우저에서 실제로 도는 JS는 여기서 실행할 수 없으므로
@@ -10,6 +10,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import inspect
 import math
 
 import mongomock
@@ -441,7 +442,7 @@ def test_panel_html_carries_config_and_escapes():
     assert str(liverun.SPIKE_MAX_KMH) in html
     assert liverun.LEAFLET_JS_URL in html and liverun.LEAFLET_CSS_URL in html
     assert liverun.TILE_URL in html or liverun.TILE_URL.replace("/", "\\/") in html
-    assert liverun.LIVE_VERSION == "3"
+    assert liverun.LIVE_VERSION == "4"
     assert "</script>" in html
     # 주입 값이 JS 문자열을 깨뜨리지 않는다
     assert "\\u" not in liverun.panel_html(user, 1).split("var TPL")[0][:0] or True
@@ -527,3 +528,91 @@ def test_handle_return_ignores_empty_params():
     at.run()
     assert not at.exception, at.exception
     assert db.my_runs(user["id"], limit=5) == []
+
+
+# -------------------------------------------- 저장 멈춤·임시 기록 유실 회귀 (v3.2.3)
+def test_overlay_is_drawn_in_app_document_not_top():
+    """오버레이는 앱 문서에 그린다 — 최상위(parent) 문서는 sandbox라 손댈 수 있는 게 제한된다."""
+    js = liverun._CONTROLLER
+    assert "var P = window, D = document, N = navigator;" in js
+    assert "P = window.parent, D = P.document" not in js
+    # 예전 버전이 최상위 문서에 남긴 오버레이(멈춘 저장 화면)는 걷어 낸다
+    assert "sweepLegacy" in js
+    assert js.index("sweepLegacy") < js.index("function buildStyle")
+
+
+def test_save_navigates_app_document_itself_not_sandboxed_top():
+    """Streamlit Cloud는 앱을 sandbox iframe(allow-top-navigation 없음)에 넣는다 →
+    저장 결과는 앱 문서 자신을 다시 열어 전달하고, 최상위 이동은 try/catch 대비책으로만 둔다."""
+    js = liverun._CONTROLLER
+    assert "state.saveUrl = location.origin + location.pathname + '?' + query;" in js
+    assert "try { location.href = state.saveUrl; return true; } catch (e) {}" in js
+    assert "window.top.location.href = state.saveUrl" in js
+    # 최상위 이동을 먼저 시도하지 않는다(sandbox에서 차단되는 경로)
+    assert js.index("location.href = state.saveUrl") < js.index("window.top.location.href = state.saveUrl")
+
+
+def test_save_keeps_local_draft_until_server_confirms():
+    """저장 버튼은 localStorage 임시 기록을 지우거나 savedAt을 찍지 않는다(유실 방지)."""
+    js = liverun._CONTROLLER
+    assert "draft.savedAt" not in js
+    assert "savedAt = Date.now()" not in js
+    assert "if (d.savedAt) { lsDel(); return null; }" not in js
+    src = inspect.getsource(liverun.handle_return)
+    assert src.index("if ok:") < src.index("clear_draft(user)")   # 서버 저장 성공 뒤에만 지운다
+
+
+def test_legacy_savedAt_draft_is_kept_for_recovery():
+    js = liverun._CONTROLLER
+    body = js.split("function loadDraft(){", 1)[1].split("\nfunction ", 1)[0]
+    assert "savedAt" not in body.split("*/")[-1] or "lsDel(); return null; }" not in body
+    assert "if (d.savedAt) { lsDel(); return null; }" not in body
+    # 예전에 저장을 시도한 흔적이 있는 draft는 복구 안내와 함께 보여 준다
+    assert "저장을 시도한 기록" in js
+    assert 'data-el="draftnote"' in liverun._TPL
+
+
+def test_save_has_slow_watchdog_retry_and_gpx_fallback():
+    js = liverun._CONTROLLER
+    for token in ("armSaveWatch", "showSaveWait", "saveretry", "savegpx", "downloadGpx"):
+        assert token in js, token
+    assert "application/gpx+xml" in js            # GPX 대피로
+    assert "}, 8000);" in js and "}, 7000);" in js  # 8초 안내 → 15초 수동 재시도
+    assert 'data-act="saveretry"' in liverun._TPL
+    assert 'data-act="savegpx"' in liverun._TPL
+    assert 'data-el="savewait"' in liverun._TPL
+    assert "임시 저장" in liverun._TPL
+
+
+def test_save_query_fits_url_budget():
+    html = liverun.panel_html(make_user(), 7)
+    assert '"maxUrl"' in html and str(liverun.MAX_URL_LEN) in html
+    js = liverun._CONTROLLER
+    assert "queryWithinBudget" in js and "CONF.maxUrl" in js
+    # 예산을 넘으면 좌표를 단계적으로 더 솎아 낸다
+    assert "var limits = [CONF.maxPoints, 200, 120, 60]" in js
+
+
+def test_recovered_draft_keeps_its_real_start_time():
+    js = liverun._CONTROLLER
+    body = js.split("function draftSaveNow(){", 1)[1].split("\nfunction ", 1)[0]
+    assert "Math.round(d.at)" in body             # 임시 기록의 절대 시작 시각으로 저장
+
+
+def test_handle_return_reports_broken_payload_and_saves_nothing():
+    """lrn이 실려 왔는데 읽지 못하면 조용히 넘기지 않고 임시 기록으로 다시 저장하라고 알린다."""
+    import streamlit as st
+    st.secrets = _FakeSecrets()
+    user = make_user()
+    at = _app()
+    at.session_state["user"] = user
+    at.session_state["page"] = "home"
+    at.query_params["lrn"] = "1"
+    at.query_params["lr0"] = "!!broken-token!!"
+    at.run()
+    assert not at.exception, at.exception
+    assert db.my_runs(user["id"], limit=5) == []          # 기록은 만들어지지 않는다
+    errors = "\n".join(e.value or "" for e in at.error)
+    assert "읽지 못했어요" in errors                          # 조용히 넘기지 않고 알린다
+    assert "이어서 측정할 기록" in errors
+    assert not at.query_params                             # 잘린 값은 지워 재시도를 막는다
