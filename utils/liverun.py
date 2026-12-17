@@ -476,9 +476,10 @@ _CSS = """
 #sj-live-root .sjlv-warn{border:1px solid rgba(255,201,58,.42);border-radius:16px;padding:13px 14px;
  background:linear-gradient(135deg,rgba(255,201,58,.12),rgba(19,26,30,.96));}
 #sj-live-root .sjlv-warn-h{font-weight:900;font-size:13.5px;margin-bottom:6px;color:#FFC93A;}
-#sj-live-root .sjlv-warn ul{margin:0;padding-left:18px;font-size:12.2px;line-height:1.6;color:#DDE6E2;
- list-style:disc outside !important;}
-#sj-live-root .sjlv-warn li{display:list-item;list-style:disc outside !important;margin-left:2px;}
+#sj-live-root .sjlv-warn-list{display:flex;flex-direction:column;gap:6px;font-size:12.2px;
+ line-height:1.6;color:#DDE6E2;}
+#sj-live-root .sjlv-warn-li{display:flex;gap:7px;align-items:flex-start;}
+#sj-live-root .sjlv-b{flex:0 0 auto;color:#FFC93A;font-weight:900;line-height:1.5;}
 #sj-live-root .sjlv-warn b{color:#fff;}
 #sj-live-root .sjlv-msg{font-size:12.5px;color:#9FB0B6;text-align:center;line-height:1.5;}
 #sj-live-root .sjlv-btn{appearance:none;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);
@@ -563,11 +564,11 @@ _TPL = """
   <div class="sjlv-body">
     <div class="sjlv-warn">
       <div class="sjlv-warn-h">⚠️ 시작 전 꼭 확인하세요</div>
-      <ul>
-        <li><b>화면이 꺼지거나 카톡·유튜브로 나가면 GPS가 멈춰요.</b> 그동안 거리는 기록되지 않아요.</li>
-        <li>시작하면 <b>화면 꺼짐 방지</b>가 자동으로 켜져요(브라우저가 지원할 때).</li>
-        <li>주머니 러닝·장거리는 <b>워치/삼성헬스/스트라바 GPX 업로드</b>가 더 정확해요.</li>
-      </ul>
+      <div class="sjlv-warn-list">
+        <div class="sjlv-warn-li"><span class="sjlv-b">•</span><span><b>화면이 꺼지거나 카톡·유튜브로 나가면 GPS가 멈춰요.</b> 그동안 거리는 기록되지 않아요.</span></div>
+        <div class="sjlv-warn-li"><span class="sjlv-b">•</span><span>시작하면 <b>화면 꺼짐 방지</b>가 자동으로 켜져요(브라우저가 지원할 때).</span></div>
+        <div class="sjlv-warn-li"><span class="sjlv-b">•</span><span>주머니 러닝·장거리는 <b>워치/삼성헬스/스트라바 GPX 업로드</b>가 더 정확해요.</span></div>
+      </div>
     </div>
     <div class="sjlv-draft" data-el="draft" style="display:none">
       <div class="sjlv-draft-t">🔄 이어서 측정할 기록이 있어요</div>
