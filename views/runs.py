@@ -4,7 +4,7 @@ import datetime as dt
 
 import streamlit as st
 
-from utils import card, coach, db, gpx, logic, mapview, ui
+from utils import card, coach, db, gpx, liverun, logic, mapview, ui
 from utils.constants import CHEER_EMOJIS, COURSES
 from utils.flash import flash
 
@@ -170,6 +170,33 @@ def _last_run_feedback(user: dict) -> None:
         if st.button("닫기", key="last_run_close", use_container_width=True):
             st.session_state.pop("last_run_id", None)
             st.rerun()
+
+
+# ---------------------------------------------------------------- 실시간 측정
+def _live_run_section(user: dict) -> None:
+    """📡 실시간 측정 — 주의사항 카드 + 측정 화면(전체 화면 오버레이) 열기.
+
+    오버레이 자체는 utils/liverun.py가 부모 문서에 직접 심는다(Streamlit 버튼이 아니라
+    브라우저 DOM이라 화면 전체를 덮고, 위치 권한·화면 잠금도 사용자 클릭 안에서 요청된다).
+    여기서는 그 오버레이를 심는 컴포넌트와 '다시 열기'만 제공한다.
+    """
+    opened = bool(st.session_state.get("live_run_panel"))
+    ui.md(ui.section("📡 실시간 측정", "휴대폰 GPS로 지금 달리는 거리·페이스를 재고 기록까지 자동 저장",
+                     right='<span class="sj-chip volt">NEW</span>'))
+    ui.md(liverun.notice_html())
+    c1, c2 = st.columns([1.15, 1])
+    with c1:
+        if st.button("📡 실시간 측정 시작", key="live_run_open", type="primary",
+                     use_container_width=True):
+            st.session_state["live_run_panel"] = True
+            st.session_state["live_run_nonce"] = int(st.session_state.get("live_run_nonce", 0)) + 1
+            st.rerun()
+    with c2:
+        st.caption("화면 전체가 측정 화면으로 바뀌어요. 끝나면 거리·시간·경로가 저장되고 "
+                   "EXP·포인트와 AI 코치 피드백이 바로 붙어요.")
+    if opened:
+        liverun.mount_panel(user, int(st.session_state.get("live_run_nonce", 0)))
+        st.caption("측정 화면이 안 보이면 위의 '📡 실시간 측정 시작'을 다시 눌러 주세요.")
 
 
 # ---------------------------------------------------------------- 기록 등록
@@ -410,6 +437,7 @@ def render(user: dict):
     ], cols=3))
 
     _last_run_feedback(user)
+    _live_run_section(user)
 
     feats = db.get_features()
     labels = ["➕ 기록"]

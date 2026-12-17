@@ -1,4 +1,4 @@
-# RunEveryDay v3.1.2 — 기능 지도 · 배포 · 검증
+# RunEveryDay v3.2.0 — 기능 지도 · 배포 · 검증
 
 > `hyomin001/sj-active-app` · 배포 `https://sj-active.streamlit.app` · DB `sj_active` (MongoDB Atlas)
 > 2026-12-15: 삼지전자 전용 `SJ Active` → 누구나 쓰는 오픈 러닝 플랫폼 **RunEveryDay**로 전면 업그레이드
@@ -115,7 +115,34 @@ python3 -m pytest -q
 | 반응형 | `.sj-live`/`.sj-live-badge` CSS 추가, ≤768px에서는 배지가 둘째 줄 가운데(`order:3`, `flex:1 1 100%`)로 내려가 겹치지 않음 | `utils/ui.py` |
 | 테스트 | `tests/test_presence_header.py` 11개 — 누적 가입자·접속자 집계, `clear_presence` 범위, 앱바 배지 위치(로고<배지<유저칩)·0명일 때 숨김, 로그인 전/후 화면(AppTest), 로그아웃 시 접속자 제거 | `tests/` |
 
+## 5-2. v3.2.0 변경 (2026-12-17) — 실시간 러닝 측정 (GPS · 화면 꺼짐 방지 · 오터치 방지 잠금)
+
+| 영역 | 내용 | 파일 |
+| --- | --- | --- |
+| 실시간 측정 | 러닝 탭 상단 `📡 실시간 측정` — 시작 전 **주의사항 카드**(화면이 꺼지거나 카톡·유튜브로 나가면 GPS가 멈춘다 / 화면 꺼짐 방지·🔒 잠금 안내 / 주머니·장거리는 워치·삼성헬스·스트라바 GPX 업로드 권장) + `📡 실시간 측정 시작` 버튼 | `views/runs.py`, `utils/liverun.py` |
+| 전체 화면 오버레이 | Streamlit 위젯이 아니라 **부모 문서(body)에 직접** `position:fixed; inset:0; z-index:2147483100` 오버레이를 심는다(`utils/loading.py`와 같은 기법). 그래야 위치 권한·화면 잠금 요청이 실제 사용자 클릭 안에서 일어나고, 앱의 모든 버튼·탭(하단 내비 포함)이 덮인다 | `utils/liverun.py` `panel_html()` |
+| 측정 로직 | `navigator.geolocation.watchPosition({enableHighAccuracy:true})` → 정확도 50m 초과·시속 35km 초과 점프·2m 이내 흔들림을 버리고 Haversine 거리 누적. 튐이 3번 연속이면 터널·재접속으로 보고 기준점만 새로 잡는다. 평균 페이스 + 현재 페이스(최근 60초) 표시 | `utils/liverun.py` `LiveTracker`, `_CONTROLLER` |
+| 화면 꺼짐 방지 | 측정 시작(클릭) 안에서 `navigator.wakeLock.request('screen')`, `visibilitychange` 때 재요청, `release` 시 자동 재획득. 미지원 브라우저는 빨간 칩 + "폰 설정에서 화면 자동 꺼짐을 5분 이상으로" 안내 | `_CONTROLLER` `requestWake()` |
+| 오터치 방지 잠금 | `🔒 화면 잠금` → 큰 글씨로 거리·시간·평균 페이스만. 해제는 `🔓 2초 길게 눌러 잠금 해제`(포인터 홀드 진행바, 2초 전에 손을 떼면 취소) | `_CONTROLLER` `holdStart()` |
+| 임시 저장 | 달리는 중 localStorage(`sj_live_run_v1_<user_id>`)에 5초마다 저장(12시간 유효) → 새로고침·재접속 후 `🔄 이어서 측정할 기록이 있어요` 카드에서 이어서/여기서 저장/지우기 | `_CONTROLLER` `saveDraft()`, `loadDraft()` |
+| 저장 연계 | 종료 → 요약 확인(코스 이름·톡방 공유 선택) → 결과를 URL 쿼리(`lrn`, `lr0..lrN`, `lrc`, `lrs`, 좌표는 1e-5도·초 델타 + base64, 최대 400점·2500자 단위 분할)로 실어 앱을 다시 열면 `liverun.handle_return()`이 `db.save_run`으로 저장 → EXP·포인트·AI 코치 피드백 → 러닝 화면. 처리 후 그 쿼리만 지워 재저장을 막는다 | `utils/liverun.py`, `app.py`, `views/runs.py` |
+| 테스트 | `tests/test_liverun.py` 26개 — Haversine/페이스, 정확도·튐·흔들림 필터와 3연속 리셋, 거리·현재 페이스 누적, 좌표 솎기, 토큰 왕복 + **헤드리스 브라우저가 실제로 만든 토큰** 디코드(형식 회귀 방지), 쿼리 분할·복원, 시계 오차·이상값 방어, 저장(경로·EXP·짧은 기록 거부), 주의사항 문구, CSS 잠금·오버레이 z-index, JS가 쓰는 API·설정값, AppTest로 러닝 탭 노출·URL 복귀 저장·AI 피드백 | `tests/test_liverun.py` |
+
+```
+python3 -m pytest -q
+386 passed
+```
+
+실브라우저(Playwright, 430×900 모바일)로 로그인 → 러닝 → 측정 시작 → 4m/초 가짜 GPS 61점 → 새로고침 후 임시 저장 복구 → 이어서 측정 → 🔒 잠금 → 2초 홀드 해제 → 종료 → 저장까지 돌려
+`0.2km 기록 완료! +27 EXP · 실시간 측정 기록으로 저장했어요` 플래시와 AI 코치 피드백 카드, 누적 거리 6.2→6.4km(1회→2회) 반영을 확인했다(로컬 mongomock, 실서비스 DB 미사용).
+
 ## 6. 배포 확인 체크리스트
+
+### v3.2.0 추가 확인 (2026-12-17)
+
+1. 러닝 탭 맨 위에 `📡 실시간 측정` + 노란 주의사항 카드(화면 꺼짐·다른 앱 전환 시 GPS 중단 안내)
+2. `📡 실시간 측정 시작` → 화면 전체가 측정 시작 화면으로 바뀌고 위치 권한을 묻는다
+3. 하단 푸터 `v3.2.0`
 
 ### v3.1.2 추가 확인 (2026-12-17)
 

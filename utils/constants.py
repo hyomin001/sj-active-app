@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+# 2026-12-17: RunEveryDay v3.2.0 — 실시간 러닝 측정(휴대폰 GPS + 화면 꺼짐 방지 + 오터치 방지 잠금)
+#   · 러닝 탭에 '📡 실시간 측정' — 시작 전 주의사항 카드(화면 꺼짐·다른 앱 전환 시 GPS 중단 안내)
+#   · watchPosition(enableHighAccuracy) + 정확도 50m·시속 35km 튐 필터 + Haversine 거리/페이스
+#   · navigator.wakeLock('screen') 화면 꺼짐 방지, 🔒 화면 잠금(2초 길게 눌러 해제)
+#   · 달리는 중 새로고침 대비 localStorage 임시 저장, 종료 시 거리·시간·경로 자동 저장(EXP·AI 코치)
 # 2026-12-17: RunEveryDay v3.1.2 — 브랜드 RunDay → RunEveryDay(런에브리데이) 전면 변경,
 #   헤더 가운데 접속자 표시('가입 N명 · 지금 M명 접속'), 로그인 화면 적용
 # 2026-12-16: RunEveryDay v3.1.0 — 전국 시·도 지역 지원 · 내 기록 수정 · COURSE MAP 개선
@@ -17,7 +22,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.1.2"
+APP_VERSION = "3.2.0"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"

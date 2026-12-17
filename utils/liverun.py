@@ -1,0 +1,1241 @@
+# -*- coding: utf-8 -*-
+"""실시간 러닝 측정 — GPS 추적 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.0).
+
+왜 Streamlit 위젯이 아니라 부모 문서에 직접 그리나
+--------------------------------------------------
+실시간 측정은 ① 사용자가 누른 그 클릭 안에서 위치 권한과 화면 잠금을 요청해야 하고,
+② 측정 중에는 앱의 모든 버튼·탭을 덮는 전체 화면 오버레이가 필요하다.
+Streamlit 컴포넌트 iframe 안에서는 두 가지가 모두 어렵기 때문에(권한 정책·전체 화면),
+`utils/loading.py`와 같은 방식으로 **부모 문서(앱 iframe)의 DOM에 직접** 오버레이를 심는다.
+
+- `navigator.geolocation.watchPosition({enableHighAccuracy:true})` → 좌표
+- 정확도 50m 초과·시속 35km 초과 점프는 버린다(3번 연속 튀면 기준점만 새로 잡는다)
+- Haversine 거리 + 경과 시간 → 평균/현재(최근 60초) 페이스
+- `navigator.wakeLock.request('screen')` → 화면 꺼짐 방지(visibilitychange 때 재요청)
+- `position:fixed; inset:0` 오버레이 + `🔒` 잠금(2초 길게 눌러 해제)
+- 달리는 중 새로고침돼도 살아남게 localStorage에 임시 저장(12시간)
+
+측정을 마치면 결과를 URL 쿼리(`lrn`, `lr0..lrN`, `lrc`, `lrs`)로 실어 앱을 다시 열고,
+Python(`handle_return`)이 `db.save_run`으로 저장한다 → EXP·포인트·AI 코치 피드백까지 한 번에.
+"""
+from __future__ import annotations
+
+import base64
+import datetime as dt
+import json
+import math
+from typing import Iterable, Optional
+
+import streamlit as st
+import streamlit.components.v1 as components
+
+from utils import db, logic
+
+LIVE_VERSION = "1"
+
+# ---- 수집·저장 규칙(브라우저 JS와 같은 값 — 양쪽 테스트로 맞춘다) ----
+ACC_MAX_M = 50.0          # 정확도(미터)가 이보다 나쁜 점은 거리에서 뺀다
+SPIKE_MAX_KMH = 35.0      # 이 속도보다 빠른 '점프'는 GPS 오류로 보고 버린다
+MIN_STEP_M = 2.0          # 2m 안쪽 움직임은 흔들림으로 보고 거리에 더하지 않는다
+SPIKE_RESET_AFTER = 3     # 튐이 3번 연속이면 터널·재접속으로 보고 기준점만 새로 잡는다
+MIN_SAVE_KM = 0.1         # 이보다 짧으면 저장하지 않는다(db.save_run 최소 거리와 같다)
+MIN_SAVE_SEC = 30         # 이보다 짧으면 저장하지 않는다
+MAX_ROUTE_POINTS = 400    # URL로 넘길 좌표 개수(db는 600개까지 저장)
+MAX_DISTANCE_KM = 200.0   # db.save_run 상한
+
+DRAFT_KEY_BASE = "sj_live_run_v1"
+DRAFT_TTL_SEC = 12 * 3600  # 임시 저장 유효 시간
+
+PARAM_COUNT = "lrn"
+PARAM_PREFIX = "lr"
+PARAM_COURSE = "lrc"
+PARAM_SHARE = "lrs"
+PARAM_CHUNK = 2500         # 쿼리 한 칸 최대 길이(프록시 URL 길이 한도 안쪽)
+DEFAULT_COURSE = "실시간 측정"
+
+
+# =============================================================================
+# 1) 측정 로직 — 브라우저 JS와 같은 규칙(순수 함수, 테스트 대상)
+# =============================================================================
+REASON_ACCURACY = "accuracy"
+REASON_ORDER = "order"
+REASON_SPIKE = "spike"
+REASON_JITTER = "jitter"
+REASON_INVALID = "invalid"
+
+REASON_LABEL = {
+    REASON_ACCURACY: "정확도 나쁨",
+    REASON_ORDER: "시각 역행",
+    REASON_SPIKE: "비정상 점프",
+    REASON_JITTER: "흔들림",
+    REASON_INVALID: "좌표 이상",
+}
+
+
+def haversine_m(lat1, lon1, lat2, lon2) -> float:
+    """두 좌표의 거리(미터)."""
+    r = 6371000.0
+    p1, p2 = math.radians(float(lat1)), math.radians(float(lat2))
+    dphi = p2 - p1
+    dlam = math.radians(float(lon2) - float(lon1))
+    a = math.sin(dphi / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dlam / 2) ** 2
+    return 2 * r * math.asin(min(1.0, math.sqrt(a)))
+
+
+def speed_kmh(dist_m, dt_sec) -> float:
+    """거리(m)와 걸린 시간(초) → 시속(km/h). 시간이 0 이하면 0."""
+    try:
+        dt_sec = float(dt_sec)
+    except (TypeError, ValueError):
+        return 0.0
+    if dt_sec <= 0:
+        return 0.0
+    return (float(dist_m) / dt_sec) * 3.6
+
+
+def pace_sec(distance_km, duration_sec) -> Optional[int]:
+    """거리·시간 → 페이스(초/km). 거리나 시간이 0이면 None."""
+    km = float(distance_km or 0)
+    sec = float(duration_sec or 0)
+    if km <= 0.001 or sec <= 0:
+        return None
+    return max(1, int(round(sec / km)))
+
+
+def check_point(prev: Optional[dict], cur: dict, *, acc_max: float = ACC_MAX_M,
+                speed_max: float = SPIKE_MAX_KMH, min_step: float = MIN_STEP_M) -> tuple[str, float]:
+    """새 좌표 하나를 받아들일지 판정한다.
+
+    돌려주는 값: (판정, prev→cur 거리m)
+      '' (빈 문자열) = 통과, 그 밖에는 버린 이유 코드(REASON_*).
+    """
+    try:
+        lat, lon = float(cur["lat"]), float(cur["lon"])
+    except (KeyError, TypeError, ValueError):
+        return REASON_INVALID, 0.0
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return REASON_INVALID, 0.0
+    acc = cur.get("acc")
+    if acc is not None:
+        try:
+            if float(acc) > float(acc_max):
+                return REASON_ACCURACY, 0.0
+        except (TypeError, ValueError):
+            pass
+    if prev is None:
+        return "", 0.0
+    dist = haversine_m(prev["lat"], prev["lon"], lat, lon)
+    try:
+        dt_sec = float(cur["t"]) - float(prev["t"])
+    except (KeyError, TypeError, ValueError):
+        return REASON_INVALID, dist
+    if dt_sec <= 0:
+        return REASON_ORDER, dist
+    if speed_kmh(dist, dt_sec) > float(speed_max):
+        return REASON_SPIKE, dist
+    if dist < float(min_step):
+        return REASON_JITTER, dist
+    return "", dist
+
+
+class LiveTracker:
+    """좌표를 받아 거리·페이스를 쌓는 최소 상태기계(브라우저 JS와 1:1).
+
+    · 정확도 50m 초과 → 버림(dropped)
+    · 시속 35km 초과 점프 → 버림(spikes). 단 3번 연속이면 GPS가 끊겼다 돌아온 것으로 보고
+      새 기준점만 잡는다(resets, 거리에는 더하지 않음)
+    · 2m 안쪽 흔들림 → 버림
+    """
+
+    def __init__(self, acc_max: float = ACC_MAX_M, speed_max: float = SPIKE_MAX_KMH,
+                 min_step: float = MIN_STEP_M, reset_after: int = SPIKE_RESET_AFTER):
+        self.acc_max = float(acc_max)
+        self.speed_max = float(speed_max)
+        self.min_step = float(min_step)
+        self.reset_after = int(reset_after)
+        self.points: list[dict] = []
+        self.distance_m = 0.0
+        self.spikes = 0
+        self.dropped = 0
+        self.resets = 0
+        self._spike_streak = 0
+
+    # ---- 좌표 추가 --------------------------------------------------------
+    def add(self, lat, lon, t, accuracy=None) -> dict:
+        """좌표 하나 추가. 돌려주는 값: {"ok", "reason", "dist_m", "distance_km"}."""
+        cur = {"lat": lat, "lon": lon, "t": t,
+               "acc": None if accuracy is None else accuracy}
+        prev = self.points[-1] if self.points else None
+        verdict, dist = check_point(prev, cur, acc_max=self.acc_max,
+                                    speed_max=self.speed_max, min_step=self.min_step)
+        if verdict == REASON_INVALID:
+            self.dropped += 1
+            return self._result(False, verdict)
+        if verdict == REASON_ACCURACY:
+            self.dropped += 1
+            return self._result(False, verdict)
+        if verdict == REASON_SPIKE:
+            self._spike_streak += 1
+            if self._spike_streak >= self.reset_after:
+                # 터널·건물 사이에서 GPS가 끊겼다 돌아온 경우: 새 기준점만 잡는다
+                self.resets += 1
+                self._spike_streak = 0
+                self.points.append({"lat": float(lat), "lon": float(lon),
+                                    "t": float(t), "acc": cur["acc"]})
+                return self._result(True, "reset")
+            self.spikes += 1
+            return self._result(False, verdict)
+        if verdict:  # order / jitter
+            return self._result(False, verdict)
+        self._spike_streak = 0
+        self.distance_m += dist
+        self.points.append({"lat": float(lat), "lon": float(lon),
+                            "t": float(t), "acc": cur["acc"]})
+        return self._result(True, "", dist)
+
+    def _result(self, ok: bool, reason: str, dist_m: float = 0.0) -> dict:
+        return {"ok": bool(ok), "reason": reason, "dist_m": round(float(dist_m), 2),
+                "distance_km": round(self.distance_m / 1000.0, 3)}
+
+    # ---- 계산 ------------------------------------------------------------
+    @property
+    def distance_km(self) -> float:
+        return round(self.distance_m / 1000.0, 3)
+
+    def duration_sec(self) -> float:
+        if not self.points:
+            return 0.0
+        return max(0.0, float(self.points[-1]["t"]) - float(self.points[0]["t"]))
+
+    def current_pace(self, window_sec: float = 60.0) -> Optional[int]:
+        """최근 window초 구간의 페이스(초/km). 표본이 적으면 None."""
+        if not self.points:
+            return None
+        now_t = float(self.points[-1]["t"])
+        win = [p for p in self.points if float(p["t"]) >= now_t - float(window_sec)]
+        if len(win) < 3:
+            return None
+        dist = sum(haversine_m(a["lat"], a["lon"], b["lat"], b["lon"])
+                   for a, b in zip(win, win[1:]))
+        span = float(win[-1]["t"]) - float(win[0]["t"])
+        if dist < 5.0 or span <= 0:
+            return None
+        return pace_sec(dist / 1000.0, span)
+
+    def stats(self, duration_sec: Optional[float] = None) -> dict:
+        sec = self.duration_sec() if duration_sec is None else float(duration_sec)
+        km = self.distance_km
+        return {
+            "distance_km": km,
+            "duration_sec": int(round(sec)),
+            "pace_sec": pace_sec(km, sec),
+            "current_pace_sec": self.current_pace(),
+            "point_count": len(self.points),
+            "spikes": self.spikes,
+            "dropped": self.dropped,
+            "resets": self.resets,
+        }
+
+    def route(self, max_points: int = MAX_ROUTE_POINTS) -> list[list[float]]:
+        return decimate_points([[p["lat"], p["lon"], p["t"]] for p in self.points], max_points)
+
+
+def decimate_points(points: Iterable, max_points: int = MAX_ROUTE_POINTS) -> list[list[float]]:
+    """지도에 그릴 좌표를 고르게 솎아 낸다(첫 점·마지막 점은 반드시 남긴다)."""
+    pts = []
+    for p in points or []:
+        try:
+            lat, lon = float(p[0]), float(p[1])
+        except (TypeError, ValueError, IndexError):
+            continue
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            continue
+        t = float(p[2]) if len(p) > 2 else 0.0
+        pts.append([round(lat, 5), round(lon, 5), round(t, 1)])
+    max_points = max(2, int(max_points))
+    if len(pts) <= max_points:
+        return pts
+    step = (len(pts) - 1) / float(max_points - 1)
+    out = [pts[int(round(i * step))] for i in range(max_points)]
+    out[0], out[-1] = pts[0], pts[-1]
+    return out
+
+
+# =============================================================================
+# 2) 브라우저 ↔ Python 전달 — 한 줄 토큰(base64 JSON) → URL 쿼리 여러 칸
+#    브라우저 JS(utils/liverun.py의 _CONTROLLER)가 같은 형식을 만든다.
+# =============================================================================
+def encode_body(points: Iterable, *, started_ms: int, duration_sec: float, distance_m: float,
+                spikes: int = 0, dropped: int = 0) -> str:
+    """좌표를 델타(1e-5도·초)로 줄여 base64 한 줄로 만든다."""
+    pts = decimate_points(points)
+    if pts:
+        lat0, lon0 = int(round(pts[0][0] * 1e5)), int(round(pts[0][1] * 1e5))
+    else:
+        lat0, lon0 = 0, 0
+    parts, pla, plo, pt = [], lat0, lon0, 0.0
+    for p in pts:
+        qla, qlo, qt = int(round(p[0] * 1e5)), int(round(p[1] * 1e5)), int(round(p[2]))
+        parts.append(f"{qla - pla},{qlo - plo},{qt - int(round(pt))}")
+        pla, plo, pt = qla, qlo, qt
+    body = {"v": 1, "sm": int(started_ms), "dur": int(round(float(duration_sec))),
+            "dm": int(round(float(distance_m))), "sp": int(spikes), "dr": int(dropped),
+            "la": lat0, "lo": lon0, "p": ";".join(parts)}
+    raw = json.dumps(body, separators=(",", ":"), ensure_ascii=True).encode("ascii")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def decode_body(token: str) -> Optional[dict]:
+    """encode_body가 만든 토큰(또는 브라우저가 만든 같은 형식)을 푼다."""
+    if not token:
+        return None
+    token = token.strip()
+    pad = "=" * (-len(token) % 4)
+    try:
+        raw = base64.urlsafe_b64decode((token + pad).encode("ascii"))
+        body = json.loads(raw.decode("utf-8"))
+    except (ValueError, TypeError, UnicodeDecodeError):
+        return None
+    if not isinstance(body, dict):
+        return None
+    try:
+        started_ms = int(body.get("sm") or 0)
+        duration = int(body.get("dur") or 0)
+        distance_m = float(body.get("dm") or 0)
+        lat0, lon0 = int(body.get("la") or 0), int(body.get("lo") or 0)
+        spikes, dropped = int(body.get("sp") or 0), int(body.get("dr") or 0)
+    except (TypeError, ValueError):
+        return None
+    points: list[list[float]] = []
+    cur_la, cur_lo, cur_t = lat0, lon0, 0
+    for chunk in str(body.get("p") or "").split(";"):
+        if not chunk:
+            continue
+        bits = chunk.split(",")
+        if len(bits) != 3:
+            continue
+        try:
+            cur_la += int(bits[0])
+            cur_lo += int(bits[1])
+            cur_t += int(bits[2])
+        except (TypeError, ValueError):
+            continue
+        points.append([cur_la / 1e5, cur_lo / 1e5, float(cur_t)])
+    return {"version": int(body.get("v") or 1), "started_ms": started_ms,
+            "duration_sec": duration, "distance_m": distance_m, "spikes": spikes,
+            "dropped": dropped, "points": points}
+
+
+def payload_to_params(payload: dict) -> dict:
+    """payload → URL 쿼리 dict(칸 수·조각·코스·공유). 긴 토큰은 2500자씩 나눈다."""
+    token = encode_body(payload.get("points") or [],
+                        started_ms=int(payload.get("started_ms") or 0),
+                        duration_sec=payload.get("duration_sec") or 0,
+                        distance_m=payload.get("distance_m") or 0,
+                        spikes=payload.get("spikes") or 0,
+                        dropped=payload.get("dropped") or 0)
+    chunks = [token[i:i + PARAM_CHUNK] for i in range(0, len(token), PARAM_CHUNK)] or [""]
+    params = {PARAM_COUNT: str(len(chunks))}
+    for i, chunk in enumerate(chunks):
+        params[f"{PARAM_PREFIX}{i}"] = chunk
+    course = str(payload.get("course") or "").strip()
+    if course:
+        params[PARAM_COURSE] = course
+    params[PARAM_SHARE] = "1" if payload.get("share_chat") else "0"
+    return params
+
+
+def pending_from_query(params) -> Optional[dict]:
+    """URL 쿼리에서 실시간 측정 결과를 꺼낸다(없으면 None)."""
+    if params is None:
+        return None
+    try:
+        count = int(str(params.get(PARAM_COUNT, "") or "0"))
+    except (TypeError, ValueError):
+        return None
+    if count <= 0 or count > 200:
+        return None
+    token = "".join(str(params.get(f"{PARAM_PREFIX}{i}", "") or "") for i in range(count))
+    body = decode_body(token)
+    if not body:
+        return None
+    body["course"] = str(params.get(PARAM_COURSE, "") or "")[:60]
+    body["share_chat"] = str(params.get(PARAM_SHARE, "0") or "0") == "1"
+    return body
+
+
+def _param_keys() -> list[str]:
+    return [PARAM_COUNT, PARAM_COURSE, PARAM_SHARE]
+
+
+def normalize_payload(raw: Optional[dict]) -> Optional[dict]:
+    """전달받은 값을 저장 가능한 형태로 다듬는다(이상값·시계 오차 방어)."""
+    if not isinstance(raw, dict):
+        return None
+    try:
+        started_ms = int(raw.get("started_ms") or 0)
+    except (TypeError, ValueError):
+        return None
+    if started_ms <= 0:
+        return None
+    try:
+        started = dt.datetime.fromtimestamp(started_ms / 1000.0, logic.KST)
+    except (OverflowError, OSError, ValueError):
+        return None
+    now = logic.now_kst()
+    # 기기 시계가 앞서 있으면 지금으로 맞춘다(db.save_run은 미래 날짜를 막는다)
+    if started > now + dt.timedelta(minutes=5):
+        started = now
+    try:
+        duration = int(raw.get("duration_sec") or 0)
+    except (TypeError, ValueError):
+        duration = 0
+    duration = max(0, min(duration, 16 * 3600))
+    points = decimate_points(raw.get("points") or [])
+    try:
+        km = float(raw.get("distance_m") or 0) / 1000.0
+    except (TypeError, ValueError):
+        km = 0.0
+    if km <= 0 and len(points) >= 2:
+        km = sum(haversine_m(a[0], a[1], b[0], b[1]) for a, b in zip(points, points[1:])) / 1000.0
+    km = max(0.0, min(km, MAX_DISTANCE_KM))
+    return {
+        "started": started,
+        "started_ms": started_ms,
+        "duration_sec": duration,
+        "distance_km": round(km, 3),
+        "points": points,
+        "spikes": int(raw.get("spikes") or 0),
+        "dropped": int(raw.get("dropped") or 0),
+        "course": str(raw.get("course") or "").strip()[:60],
+        "share_chat": bool(raw.get("share_chat")),
+    }
+
+
+def save_payload(user: dict, raw: Optional[dict]) -> tuple[bool, str, Optional[str]]:
+    """실시간 측정 결과를 러닝 기록으로 저장한다(EXP·포인트·AI 코치 피드백 연계)."""
+    data = normalize_payload(raw)
+    if not data:
+        return False, "실시간 측정 결과를 읽지 못했어요. 러닝 탭에서 다시 시도해 주세요.", None
+    if data["duration_sec"] < MIN_SAVE_SEC:
+        return False, f"측정 시간이 {MIN_SAVE_SEC}초보다 짧아 저장하지 않았어요(계속 달려 주세요).", None
+    if data["distance_km"] < MIN_SAVE_KM:
+        return False, f"기록된 거리가 {MIN_SAVE_KM}km보다 짧아 저장하지 않았어요.", None
+    hours, rem = divmod(int(data["duration_sec"]), 3600)
+    minutes, seconds = divmod(rem, 60)
+    return db.save_run(
+        user, data["started"].date().isoformat(), data["distance_km"], hours, minutes, seconds,
+        course=data["course"] or DEFAULT_COURSE, memo="", run_time=data["started"].strftime("%H:%M"),
+        share_chat=data["share_chat"], route_points=[[p[0], p[1]] for p in data["points"]],
+        share_public=False, source="gpx", gpx_name=DEFAULT_COURSE,
+    )
+
+
+# =============================================================================
+# 3) 화면 조각 — 안내 카드 · 오버레이 HTML
+# =============================================================================
+def notice_html() -> str:
+    """측정 전 주의사항 카드(러닝 탭 상단·측정 시작 화면 공용)."""
+    return f"""
+<div class="sj-card sj-live-notice" style="border-color:rgba(255,201,58,.45);background:linear-gradient(135deg,rgba(255,201,58,.10),rgba(19,26,30,.96))">
+  <div class="sj-row" style="align-items:flex-start">
+    <div style="flex:1;min-width:0">
+      <div style="font-weight:900;font-size:14.5px">📡 실시간 측정 — 시작 전 꼭 확인하세요</div>
+      <div class="sj-muted" style="font-size:11px;margin-top:2px">휴대폰 브라우저(GPS)로 지금 달리는 거리·페이스를 바로 재는 모드예요</div>
+    </div>
+    <span class="sj-chip gold">웹 브라우저</span>
+  </div>
+  <ul style="margin:10px 0 0;padding-left:17px;font-size:12.4px;line-height:1.62">
+    <li><b>화면이 꺼지거나 카톡·유튜브 등 다른 앱으로 나가면 GPS 측정이 멈춰요.</b> 그동안 달린 거리는 기록되지 않아요. 앱이 아니라 브라우저로 재기 때문에 어쩔 수 없어요.</li>
+    <li>시작하면 <b>화면 꺼짐 방지(Wake Lock)</b>가 자동으로 켜지고, <b>🔒 화면 잠금</b>을 누르면 주머니 속 오터치가 막혀요(해제는 2초 길게 누르기).</li>
+    <li>주머니에 넣고 뛰거나 <b>장거리</b>를 달릴 땐 <b>워치·삼성헬스·스트라바로 뛴 뒤 GPX 파일을 올리는 쪽</b>이 더 정확해요 — 여기 <b>➕ 기록</b> 탭에서 바로 올릴 수 있어요.</li>
+    <li>달리는 중 새로고침돼도 <b>진행 상황이 {DRAFT_TTL_SEC // 3600}시간 동안 임시 저장</b>돼 이어서 측정할 수 있어요.</li>
+  </ul>
+</div>
+"""
+
+
+_CSS = """
+#sj-live-root{position:fixed;inset:0;z-index:2147483100;display:flex;flex-direction:column;
+ background:radial-gradient(900px 520px at 80% -10%,rgba(182,255,59,.10),transparent 60%),#080B0D;
+ color:#F2F5EF;font-family:Pretendard,-apple-system,BlinkMacSystemFont,"Malgun Gothic",sans-serif;
+ overscroll-behavior:none;touch-action:manipulation;-webkit-user-select:none;user-select:none;
+ padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);}
+#sj-live-root *{box-sizing:border-box;}
+#sj-live-root .sjlv-screen{display:none;flex:1;min-height:0;flex-direction:column;}
+#sj-live-root .sjlv-screen.on{display:flex;}
+#sj-live-root .sjlv-top{display:flex;align-items:center;justify-content:space-between;gap:8px;
+ padding:14px 16px 6px;}
+#sj-live-root .sjlv-brand{display:flex;align-items:center;gap:8px;font-weight:900;letter-spacing:.06em;font-size:13px;}
+#sj-live-root .sjlv-dot{width:9px;height:9px;border-radius:50%;background:#B6FF3B;box-shadow:0 0 10px #B6FF3B;}
+#sj-live-root .sjlv-x{background:rgba(255,255,255,.08);border:0;color:#F2F5EF;width:38px;height:38px;
+ border-radius:12px;font-size:16px;line-height:1;}
+#sj-live-root .sjlv-body{flex:1;min-height:0;overflow-y:auto;padding:6px 16px 22px;display:flex;
+ flex-direction:column;gap:12px;}
+#sj-live-root .sjlv-screen[data-screen="start"] .sjlv-body{justify-content:center;}
+#sj-live-root .sjlv-warn{border:1px solid rgba(255,201,58,.42);border-radius:16px;padding:13px 14px;
+ background:linear-gradient(135deg,rgba(255,201,58,.12),rgba(19,26,30,.96));}
+#sj-live-root .sjlv-warn-h{font-weight:900;font-size:13.5px;margin-bottom:6px;color:#FFC93A;}
+#sj-live-root .sjlv-warn ul{margin:0;padding-left:16px;font-size:12.2px;line-height:1.6;color:#DDE6E2;}
+#sj-live-root .sjlv-warn b{color:#fff;}
+#sj-live-root .sjlv-msg{font-size:12.5px;color:#9FB0B6;text-align:center;line-height:1.5;}
+#sj-live-root .sjlv-btn{appearance:none;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);
+ color:#F2F5EF;font-weight:800;font-size:14px;padding:13px 14px;border-radius:14px;width:100%;
+ font-family:inherit;}
+#sj-live-root .sjlv-btn:active{transform:scale(.99);opacity:.9;}
+#sj-live-root .sjlv-btn.primary{background:#B6FF3B;color:#0A0D10;border-color:#B6FF3B;}
+#sj-live-root .sjlv-btn.big{padding:18px 16px;font-size:16.5px;border-radius:16px;}
+#sj-live-root .sjlv-btn.danger{color:#FF8A8A;border-color:rgba(255,107,107,.4);}
+#sj-live-root .sjlv-btn.stop{background:rgba(255,107,107,.14);border-color:rgba(255,107,107,.5);color:#FFD3D3;}
+#sj-live-root .sjlv-btn.lock{background:rgba(56,225,255,.12);border-color:rgba(56,225,255,.45);color:#BFF0FF;}
+#sj-live-root .sjlv-row{display:flex;gap:8px;}
+#sj-live-root .sjlv-link{background:none;border:0;color:#8A99A0;font-size:12px;text-decoration:underline;
+ font-family:inherit;padding:6px;}
+#sj-live-root .sjlv-tiny{font-size:11px;color:#7E8D93;text-align:center;line-height:1.5;}
+#sj-live-root .sjlv-draft{border:1px solid rgba(56,225,255,.35);border-radius:14px;padding:12px;
+ background:rgba(56,225,255,.07);display:flex;flex-direction:column;gap:8px;}
+#sj-live-root .sjlv-draft-t{font-weight:900;font-size:12.5px;color:#38E1FF;}
+#sj-live-root .sjlv-draft-v{font-size:12.5px;color:#DDE6E2;}
+#sj-live-root .sjlv-chips{display:flex;gap:6px;flex-wrap:wrap;}
+#sj-live-root .sjlv-chip{font-size:10.5px;font-weight:800;padding:5px 9px;border-radius:999px;
+ border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#B9C6CB;}
+#sj-live-root .sjlv-chip.ok{border-color:rgba(182,255,59,.45);color:#D9FFA6;background:rgba(182,255,59,.10);}
+#sj-live-root .sjlv-chip.warn{border-color:rgba(255,107,107,.45);color:#FFC7C7;background:rgba(255,107,107,.10);}
+#sj-live-root .sjlv-rec{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:900;
+ letter-spacing:.14em;color:#FF6B6B;}
+#sj-live-root .sjlv-recdot{width:8px;height:8px;border-radius:50%;background:#FF6B6B;animation:sjlvBlink 1.2s infinite;}
+@keyframes sjlvBlink{0%,100%{opacity:1;}50%{opacity:.25;}}
+#sj-live-root .sjlv-main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
+ justify-content:center;gap:6px;padding:0 16px;text-align:center;}
+#sj-live-root .sjlv-km{font-weight:900;font-size:clamp(58px,20vw,104px);line-height:.92;
+ letter-spacing:-.04em;color:#B6FF3B;text-shadow:0 0 34px rgba(182,255,59,.22);}
+#sj-live-root .sjlv-km i{font-style:normal;font-size:22px;font-weight:800;color:#7E8D93;margin-left:8px;}
+#sj-live-root .sjlv-time{font-weight:900;font-size:clamp(30px,9vw,44px);letter-spacing:.02em;
+ font-variant-numeric:tabular-nums;}
+#sj-live-root .sjlv-paces{display:flex;gap:8px;width:100%;max-width:420px;margin-top:8px;}
+#sj-live-root .sjlv-pacebox{flex:1;border:1px solid rgba(255,255,255,.1);border-radius:14px;
+ padding:9px 6px;background:rgba(255,255,255,.045);}
+#sj-live-root .sjlv-pacebox .l{font-size:10.5px;color:#8A99A0;font-weight:700;}
+#sj-live-root .sjlv-pacebox .v{font-size:19px;font-weight:900;margin-top:2px;font-variant-numeric:tabular-nums;}
+#sj-live-root .sjlv-note{font-size:11px;color:#7E8D93;margin-top:10px;line-height:1.45;}
+#sj-live-root .sjlv-actions{display:flex;flex-direction:column;gap:8px;padding:10px 16px calc(16px + env(safe-area-inset-bottom));}
+#sj-live-root .sjlv-screen.lock{background:#05080A;}
+#sj-live-root .sjlv-locktop{text-align:center;font-size:11.5px;font-weight:800;color:#38E1FF;
+ padding:18px 16px 0;letter-spacing:.06em;}
+#sj-live-root .sjlv-lockmain{flex:1;display:flex;flex-direction:column;align-items:center;
+ justify-content:center;text-align:center;gap:10px;}
+#sj-live-root .sjlv-lkm{font-weight:900;font-size:clamp(72px,26vw,132px);line-height:.9;
+ letter-spacing:-.05em;color:#B6FF3B;}
+#sj-live-root .sjlv-lkm i{font-style:normal;font-size:26px;color:#6C7A80;margin-left:8px;}
+#sj-live-root .sjlv-ltime{font-weight:900;font-size:clamp(34px,11vw,52px);font-variant-numeric:tabular-nums;}
+#sj-live-root .sjlv-lpace{font-size:20px;font-weight:900;color:#E7F0EC;}
+#sj-live-root .sjlv-lpace small{font-size:11px;color:#7E8D93;margin-left:6px;font-weight:700;}
+#sj-live-root .sjlv-hold{position:relative;overflow:hidden;margin:0 16px calc(20px + env(safe-area-inset-bottom));
+ border:1px solid rgba(56,225,255,.5);background:rgba(56,225,255,.08);color:#DFF9FF;
+ font-family:inherit;font-weight:900;font-size:14.5px;border-radius:18px;height:74px;touch-action:none;}
+#sj-live-root .sjlv-holdfill{position:absolute;left:0;top:0;bottom:0;width:0;background:rgba(56,225,255,.35);
+ transition:width .05s linear;}
+#sj-live-root .sjlv-holdtxt{position:relative;z-index:1;}
+#sj-live-root .sjlv-sum{display:flex;gap:8px;}
+#sj-live-root .sjlv-sum>div{flex:1;border:1px solid rgba(255,255,255,.1);border-radius:14px;
+ padding:12px 6px;text-align:center;background:rgba(255,255,255,.045);}
+#sj-live-root .sjlv-sum span{display:block;font-weight:900;font-size:21px;font-variant-numeric:tabular-nums;}
+#sj-live-root .sjlv-sum small{font-size:10.5px;color:#8A99A0;font-weight:700;}
+#sj-live-root .sjlv-label{font-size:11.5px;color:#8A99A0;font-weight:800;}
+#sj-live-root .sjlv-input{width:100%;padding:13px 14px;border-radius:13px;border:1px solid rgba(255,255,255,.16);
+ background:#131A1E;color:#F2F5EF;font-size:16px;font-family:inherit;}
+#sj-live-root .sjlv-check{display:flex;align-items:center;gap:8px;font-size:12.5px;color:#C9D6DB;}
+#sj-live-root .sjlv-check input{width:18px;height:18px;}
+#sj-live-root .sjlv-toast{position:absolute;left:50%;bottom:220px;transform:translateX(-50%);
+ background:rgba(19,26,30,.97);border:1px solid rgba(255,201,58,.5);color:#FFE9B0;font-size:12px;
+ font-weight:700;padding:10px 14px;border-radius:12px;max-width:86%;text-align:center;
+ box-shadow:0 10px 30px rgba(0,0,0,.5);pointer-events:none;z-index:2;}
+"""
+
+_TPL = """
+<div class="sjlv-screen on" data-screen="start">
+  <div class="sjlv-top">
+    <div class="sjlv-brand"><span class="sjlv-dot"></span>실시간 측정 · RUNEVERYDAY</div>
+    <button class="sjlv-x" data-act="close" aria-label="닫기">✕</button>
+  </div>
+  <div class="sjlv-body">
+    <div class="sjlv-warn">
+      <div class="sjlv-warn-h">⚠️ 시작 전 꼭 확인하세요</div>
+      <ul>
+        <li><b>화면이 꺼지거나 카톡·유튜브로 나가면 GPS가 멈춰요.</b> 그동안 거리는 기록되지 않아요.</li>
+        <li>시작하면 <b>화면 꺼짐 방지</b>가 자동으로 켜져요(브라우저가 지원할 때).</li>
+        <li>주머니 러닝·장거리는 <b>워치/삼성헬스/스트라바 GPX 업로드</b>가 더 정확해요.</li>
+      </ul>
+    </div>
+    <div class="sjlv-draft" data-el="draft" style="display:none">
+      <div class="sjlv-draft-t">🔄 이어서 측정할 기록이 있어요</div>
+      <div class="sjlv-draft-v" data-el="draftv"></div>
+      <div class="sjlv-row">
+        <button class="sjlv-btn primary" data-act="resume">▶ 이어서 측정</button>
+        <button class="sjlv-btn" data-act="draftsave">💾 여기서 저장</button>
+      </div>
+      <button class="sjlv-link" data-act="draftdrop">지우고 새로 시작</button>
+    </div>
+    <div class="sjlv-msg" data-el="gpsmsg">측정 시작을 누르면 위치 권한을 물어봐요. '허용'을 눌러 주세요.</div>
+    <button class="sjlv-btn primary big" data-act="start">▶ 측정 시작</button>
+    <div class="sjlv-tiny">측정을 마치면 기록이 자동 저장되고 EXP·포인트와 AI 코치 피드백이 붙어요.</div>
+  </div>
+</div>
+<div class="sjlv-screen" data-screen="run">
+  <div class="sjlv-top">
+    <div class="sjlv-chips">
+      <span class="sjlv-chip" data-el="gpschip">🛰️ 연결 중</span>
+      <span class="sjlv-chip" data-el="wakechip">🔆 화면 꺼짐 방지</span>
+    </div>
+    <div class="sjlv-rec"><span class="sjlv-recdot"></span>REC</div>
+  </div>
+  <div class="sjlv-main">
+    <div class="sjlv-km"><span data-el="km">0.00</span><i>km</i></div>
+    <div class="sjlv-time" data-el="time">00:00</div>
+    <div class="sjlv-paces">
+      <div class="sjlv-pacebox"><div class="l">평균 페이스</div><div class="v" data-el="pace">--'--"</div></div>
+      <div class="sjlv-pacebox"><div class="l">현재 페이스(60초)</div><div class="v" data-el="cur">--'--"</div></div>
+    </div>
+    <div class="sjlv-note" data-el="note">화면을 벗어나면 GPS가 멈춰요 · 화면을 켜 두세요</div>
+  </div>
+  <div class="sjlv-actions">
+    <button class="sjlv-btn lock" data-act="lock">🔒 화면 잠금 (오터치 방지)</button>
+    <button class="sjlv-btn stop" data-act="stop">⏹️ 달리기 종료 &amp; 저장</button>
+  </div>
+</div>
+<div class="sjlv-screen lock" data-screen="lock">
+  <div class="sjlv-locktop">🔒 화면 잠금 중 · 버튼이 눌리지 않아요</div>
+  <div class="sjlv-lockmain">
+    <div class="sjlv-lkm"><span data-el="lkm">0.00</span><i>km</i></div>
+    <div class="sjlv-ltime" data-el="ltime">00:00</div>
+    <div class="sjlv-lpace"><span data-el="lpace">--'--"</span><small>/km 평균</small></div>
+  </div>
+  <button class="sjlv-hold" data-act="hold">
+    <span class="sjlv-holdfill" data-el="holdfill"></span>
+    <span class="sjlv-holdtxt">🔓 2초 길게 눌러 잠금 해제</span>
+  </button>
+</div>
+<div class="sjlv-screen" data-screen="done">
+  <div class="sjlv-top"><div class="sjlv-brand">🏁 측정 완료 · 저장하기</div></div>
+  <div class="sjlv-body">
+    <div class="sjlv-sum">
+      <div><span data-el="dkm">0.00</span><small>km</small></div>
+      <div><span data-el="dtime">00:00</span><small>시간</small></div>
+      <div><span data-el="dpace">--'--"</span><small>/km 평균</small></div>
+    </div>
+    <div class="sjlv-label">코스 이름 (선택)</div>
+    <input class="sjlv-input" data-el="course" placeholder="예: 수원천 야간런" maxlength="40">
+    <label class="sjlv-check"><input type="checkbox" data-el="share"> 톡방에 자동 공유</label>
+    <button class="sjlv-btn primary big" data-act="save">💾 달리기 종료 &amp; 저장</button>
+    <div class="sjlv-row">
+      <button class="sjlv-btn" data-act="more">계속 달리기</button>
+      <button class="sjlv-btn danger" data-act="discard">버리기</button>
+    </div>
+    <div class="sjlv-tiny">저장하면 거리·시간·경로가 기록되고, 지도에 경로가 남아요(공개는 기록 화면에서 바꿀 수 있어요).</div>
+  </div>
+</div>
+<div class="sjlv-screen" data-screen="saving">
+  <div class="sjlv-lockmain">
+    <div style="font-weight:900;font-size:18px">저장하고 있어요…</div>
+    <div class="sjlv-tiny">잠시 뒤 기록 화면으로 돌아갑니다. 이 화면을 닫지 마세요.</div>
+  </div>
+</div>
+<div class="sjlv-toast" data-el="toast" style="display:none"></div>
+"""
+
+_CONTROLLER = r"""
+var P = window.parent, D = P.document, N = P.navigator;
+var KEY = '__sjLiveRun';
+var old = P[KEY];
+if (old && old.version === CONF.v) {
+  if (old.nonce === CONF.nonce) { old.ensure(); return; }
+  old.destroy();
+}
+
+var root = null, styleEl = null;
+var state = {
+  running: false, startedMs: 0, pausedMs: 0, frozenMs: null, pauseAt: 0,
+  points: [], distanceM: 0, spikes: 0, dropped: 0, resets: 0, spikeStreak: 0,
+  watchId: null, wake: null, timer: null, lastDraftAt: 0, lastAcc: null,
+  hiddenAt: 0, toastTimer: null, discardArmed: 0, holdTimer: null
+};
+
+function q(sel){ return root ? root.querySelector(sel) : null; }
+function qa(sel){ return root ? root.querySelectorAll(sel) : []; }
+function el(name){ return q('[data-el="' + name + '"]'); }
+function pad2(n){ return (n < 10 ? '0' : '') + n; }
+
+function fmtTime(ms){
+  var s = Math.floor(Math.max(0, ms) / 1000);
+  var h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), ss = s % 60;
+  return h ? (h + ':' + pad2(m) + ':' + pad2(ss)) : (pad2(m) + ':' + pad2(ss));
+}
+function fmtPace(sec){
+  if (!sec || !isFinite(sec) || sec <= 0) return "--'--\"";
+  var m = Math.floor(sec / 60), s = Math.round(sec % 60);
+  if (s === 60) { m += 1; s = 0; }
+  return pad2(m) + "'" + pad2(s) + '"';
+}
+
+/* ---------- 거리 계산: Python LiveTracker와 같은 규칙 ---------- */
+function hav(la1, lo1, la2, lo2){
+  var R = 6371000, r = Math.PI / 180;
+  var dLa = (la2 - la1) * r, dLo = (lo2 - lo1) * r;
+  var a = Math.sin(dLa/2) * Math.sin(dLa/2) +
+          Math.cos(la1*r) * Math.cos(la2*r) * Math.sin(dLo/2) * Math.sin(dLo/2);
+  return 2 * R * Math.asin(Math.min(1, Math.sqrt(a)));
+}
+function addPoint(la, lo, t, acc){
+  var prev = state.points.length ? state.points[state.points.length - 1] : null;
+  if (typeof la !== 'number' || typeof lo !== 'number' || !isFinite(la) || !isFinite(lo)) {
+    state.dropped++; return {ok:false, reason:'invalid'};
+  }
+  var dist = prev ? hav(prev.la, prev.lo, la, lo) : 0;
+  if (acc !== null && acc !== undefined && acc > CONF.accMax) {
+    state.dropped++; return {ok:false, reason:'accuracy', dist:dist};
+  }
+  if (prev) {
+    var dt = t - prev.t;
+    if (dt <= 0) return {ok:false, reason:'order', dist:dist};
+    if ((dist / dt) * 3.6 > CONF.spikeMax) {
+      state.spikeStreak++;
+      if (state.spikeStreak >= CONF.resetAfter) {
+        state.resets++; state.spikeStreak = 0;
+        state.points.push({la:la, lo:lo, t:t, acc:acc});
+        return {ok:true, reason:'reset', dist:0};
+      }
+      state.spikes++;
+      return {ok:false, reason:'spike', dist:dist};
+    }
+    if (dist < CONF.minStep) return {ok:false, reason:'jitter', dist:dist};
+  }
+  state.spikeStreak = 0;
+  state.distanceM += dist;
+  state.points.push({la:la, lo:lo, t:t, acc:acc});
+  return {ok:true, reason:'', dist:dist};
+}
+function currentPace(nowS){
+  var pts = state.points, i = pts.length - 1, win = [];
+  while (i >= 0 && pts[i].t >= nowS - 60) { win.unshift(pts[i]); i--; }
+  if (win.length < 3) return null;
+  var d = 0;
+  for (var k = 1; k < win.length; k++) {
+    d += hav(win[k-1].la, win[k-1].lo, win[k].la, win[k].lo);
+  }
+  var dt = win[win.length-1].t - win[0].t;
+  if (d < 5 || dt <= 0) return null;
+  return dt / (d / 1000);
+}
+function decimate(){
+  var pts = state.points, n = pts.length, out = [];
+  if (!n) return out;
+  var stride = Math.max(1, Math.ceil(n / CONF.maxPoints));
+  for (var i = 0; i < n; i += stride) out.push(pts[i]);
+  if (out[out.length-1] !== pts[n-1]) out.push(pts[n-1]);
+  return out;
+}
+
+/* ---------- localStorage 임시 저장 ---------- */
+function lsSet(v){ try { P.localStorage.setItem(CONF.draftKey, v); } catch (e) {} }
+function lsGet(){ try { return P.localStorage.getItem(CONF.draftKey); } catch (e) { return null; } }
+function lsDel(){ try { P.localStorage.removeItem(CONF.draftKey); } catch (e) {} }
+function saveDraft(){
+  if (!state.startedMs) return;
+  var pts = decimate().map(function(p){ return [Math.round(p.la*1e5)/1e5, Math.round(p.lo*1e5)/1e5, Math.round(p.t)]; });
+  lsSet(JSON.stringify({v:1, at:state.startedMs, el:Math.round(elapsedMs()/1000),
+                        dm:Math.round(state.distanceM), sp:state.spikes, dr:state.dropped, pts:pts}));
+}
+function loadDraft(){
+  var raw = lsGet();
+  if (!raw) return null;
+  var d = null;
+  try { d = JSON.parse(raw); } catch (e) { lsDel(); return null; }
+  if (!d || !d.at) { lsDel(); return null; }
+  if (d.savedAt) { lsDel(); return null; }
+  if ((Date.now() - d.at) / 1000 > CONF.draftTtl) { lsDel(); return null; }
+  if ((d.el || 0) < 10 && (d.dm || 0) < 30) { lsDel(); return null; }
+  return d;
+}
+
+/* ---------- 화면 ---------- */
+function setScreen(name){
+  qa('.sjlv-screen').forEach(function(s){
+    s.classList.toggle('on', s.getAttribute('data-screen') === name);
+  });
+}
+function toast(msg){
+  var t = el('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.style.display = 'block';
+  if (state.toastTimer) clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(function(){ t.style.display = 'none'; }, 4200);
+}
+function setChip(name, text, kind){
+  var c = el(name);
+  if (!c) return;
+  c.textContent = text;
+  c.className = 'sjlv-chip' + (kind ? ' ' + kind : '');
+}
+function setGpsChip(text, kind){ setChip('gpschip', text, kind); }
+function setWakeChip(on, text){
+  setChip('wakechip', text || (on ? '🔆 화면 꺼짐 방지 ON' : '🔆 화면 꺼짐 방지 미지원'), on ? 'ok' : 'warn');
+}
+
+function elapsedMs(){
+  if (state.frozenMs !== null) return state.frozenMs;
+  if (!state.startedMs) return 0;
+  return Math.max(0, Date.now() - state.startedMs - state.pausedMs);
+}
+function paint(){
+  var ms = elapsedMs(), km = state.distanceM / 1000;
+  var pace = (km > 0.01 && ms > 5000) ? (ms / 1000) / km : null;
+  var cur = currentPace(ms / 1000);
+  if (el('km')) el('km').textContent = km.toFixed(2);
+  if (el('time')) el('time').textContent = fmtTime(ms);
+  if (el('pace')) el('pace').textContent = fmtPace(pace);
+  if (el('cur')) el('cur').textContent = fmtPace(cur);
+  if (el('lkm')) el('lkm').textContent = km.toFixed(2);
+  if (el('ltime')) el('ltime').textContent = fmtTime(ms);
+  if (el('lpace')) el('lpace').textContent = fmtPace(pace);
+}
+
+/* ---------- 화면 꺼짐 방지 ---------- */
+function requestWake(){
+  if (!N.wakeLock || !N.wakeLock.request) { setWakeChip(false); wakeHint(); return; }
+  if (state.wake) { setWakeChip(true); return; }
+  try {
+    N.wakeLock.request('screen').then(function(sentinel){
+      state.wake = sentinel;
+      setWakeChip(true);
+      sentinel.addEventListener('release', function(){
+        state.wake = null;
+        if (state.running) setTimeout(function(){ if (state.running) requestWake(); }, 1200);
+      });
+    }).catch(function(){ setWakeChip(false); wakeHint(); });
+  } catch (e) { setWakeChip(false); wakeHint(); }
+}
+function wakeHint(){
+  if (state.wakeHinted) return;
+  state.wakeHinted = true;
+  toast('이 브라우저는 화면 꺼짐 방지를 지원하지 않아요. 폰 설정 → 화면 자동 꺼짐을 5분 이상으로 바꾸고, 주머니 러닝은 GPX 업로드를 써 주세요.');
+}
+function releaseWake(){
+  try { if (state.wake) { state.wake.release(); } } catch (e) {}
+  state.wake = null;
+}
+
+/* ---------- GPS ---------- */
+function onPos(pos){
+  var c = pos.coords || {};
+  var t = (Date.now() - state.startedMs - state.pausedMs) / 1000;
+  var acc = (typeof c.accuracy === 'number') ? c.accuracy : null;
+  state.lastAcc = acc;
+  var r = addPoint(c.latitude, c.longitude, t, acc);
+  if (acc !== null && acc !== undefined) {
+    var label = '🛰️ ±' + Math.round(acc) + 'm';
+    if (r.reason === 'spike') label += ' · 튐 무시';
+    else if (r.reason === 'accuracy') label += ' · 신호 약함';
+    setGpsChip(label, r.ok ? 'ok' : 'warn');
+  }
+  paint();
+}
+function onGeoErr(err){
+  var code = err && err.code;
+  var msg = code === 1
+    ? '위치 권한이 꺼져 있어요. 주소창 옆 🔒(자물쇠) → 위치 → 허용으로 바꾼 뒤 다시 시작해 주세요.'
+    : code === 2
+      ? '위치를 잡지 못했어요. 하늘이 보이는 곳에서 잠시 기다려 주세요.'
+      : 'GPS 응답이 없어요. 잠시 뒤 다시 시도해 주세요.';
+  setGpsChip(code === 1 ? '⚠️ 위치 권한 필요' : '⚠️ GPS 대기', 'warn');
+  if (state.running) {
+    if (state.points.length) return;   // 이미 좌표를 잡고 있으면 칩만 바꾸고 조용히 넘어간다
+    toast(msg);
+  } else { var m = el('gpsmsg'); if (m) m.textContent = msg; }
+}
+function startWatch(){
+  if (!N.geolocation || !N.geolocation.watchPosition) {
+    var m = el('gpsmsg');
+    if (m) m.textContent = '이 브라우저는 위치 기능을 지원하지 않아요. 삼성헬스·스트라바로 뛰고 GPX를 올려 주세요.';
+    return false;
+  }
+  try {
+    state.watchId = N.geolocation.watchPosition(onPos, onGeoErr,
+      {enableHighAccuracy:true, maximumAge:0, timeout:20000});
+    return true;
+  } catch (e) {
+    setGpsChip('⚠️ GPS 시작 실패', 'warn');
+    return false;
+  }
+}
+function stopWatch(){
+  try { if (state.watchId !== null && N.geolocation) N.geolocation.clearWatch(state.watchId); } catch (e) {}
+  state.watchId = null;
+}
+
+/* ---------- 측정 시작/종료 ---------- */
+function begin(resume){
+  if (!resume) {
+    state.startedMs = Date.now();
+    state.points = []; state.distanceM = 0; state.spikes = 0; state.dropped = 0;
+    state.spikeStreak = 0; state.pausedMs = 0;
+  }
+  state.frozenMs = null;
+  state.running = true;
+  setScreen('run');
+  paint();
+  requestWake();
+  startWatch();
+  if (!state.timer) {
+    state.timer = setInterval(function(){
+      if (!state.running) return;
+      paint();
+      if (Date.now() - state.lastDraftAt > 5000) { state.lastDraftAt = Date.now(); saveDraft(); }
+    }, 500);
+  }
+  saveDraft();
+}
+function finish(){
+  state.frozenMs = elapsedMs();
+  state.pauseAt = Date.now();
+  state.running = false;
+  stopWatch();
+  releaseWake();
+  saveDraft();
+  paint();
+  var km = state.distanceM / 1000, ms = state.frozenMs;
+  var pace = (km > 0.01 && ms > 5000) ? (ms / 1000) / km : null;
+  if (el('dkm')) el('dkm').textContent = km.toFixed(2);
+  if (el('dtime')) el('dtime').textContent = fmtTime(ms);
+  if (el('dpace')) el('dpace').textContent = fmtPace(pace);
+  setScreen('done');
+}
+function more(){
+  if (state.pauseAt) { state.pausedMs += Date.now() - state.pauseAt; state.pauseAt = 0; }
+  begin(true);
+}
+
+/* ---------- 결과 전달(앱으로 돌아가기) ---------- */
+function buildQuery(){
+  var pts = decimate();
+  var la = pts.length ? Math.round(pts[0].la * 1e5) : 0;
+  var lo = pts.length ? Math.round(pts[0].lo * 1e5) : 0;
+  var parts = [], pla = la, plo = lo, pt = 0;
+  for (var i = 0; i < pts.length; i++) {
+    var qla = Math.round(pts[i].la * 1e5), qlo = Math.round(pts[i].lo * 1e5), qt = Math.round(pts[i].t);
+    parts.push((qla - pla) + ',' + (qlo - plo) + ',' + (qt - pt));
+    pla = qla; plo = qlo; pt = qt;
+  }
+  var body = {v:1, sm:state.startedMs, dur:Math.round(state.frozenMs / 1000),
+              dm:Math.round(state.distanceM), sp:state.spikes, dr:state.dropped,
+              la:la, lo:lo, p:parts.join(';')};
+  var token = '';
+  try { token = P.btoa(JSON.stringify(body)); } catch (e) { token = ''; }
+  var chunks = [], CH = CONF.chunk;
+  for (var j = 0; j < token.length; j += CH) chunks.push(token.substr(j, CH));
+  if (!chunks.length) chunks.push('');
+  var params = [CONF.pCount + '=' + chunks.length];
+  for (var k = 0; k < chunks.length; k++) {
+    params.push(CONF.pPrefix + k + '=' + encodeURIComponent(chunks[k]));
+  }
+  var courseEl = el('course');
+  var course = courseEl ? String(courseEl.value || '').trim() : '';
+  if (course) params.push(CONF.pCourse + '=' + encodeURIComponent(course));
+  var shareEl = el('share');
+  params.push(CONF.pShare + '=' + (shareEl && shareEl.checked ? '1' : '0'));
+  return params.join('&');
+}
+function save(){
+  var query = buildQuery();
+  var draft = null;
+  try { draft = JSON.parse(lsGet() || 'null'); } catch (e) {}
+  if (draft) { draft.savedAt = Date.now(); lsSet(JSON.stringify(draft)); }
+  setScreen('saving');
+  var base = P.location.origin + P.location.pathname;
+  P.location.href = base + '?' + query;
+}
+function discard(){
+  if (!state.discardArmed) {
+    state.discardArmed = Date.now();
+    var b = q('[data-act="discard"]');
+    if (b) b.textContent = '⚠️ 한 번 더 누르면 지워져요';
+    setTimeout(function(){
+      if (Date.now() - state.discardArmed > 4000) {
+        state.discardArmed = 0;
+        var bb = q('[data-act="discard"]');
+        if (bb) bb.textContent = '버리기';
+      }
+    }, 4200);
+    return;
+  }
+  lsDel();
+  state.discardArmed = 0;
+  forceClose();
+}
+
+/* ---------- 잠금(2초 길게 눌러 해제) ---------- */
+function holdStart(ev){
+  if (state.holdTimer) return;
+  if (ev && ev.preventDefault) ev.preventDefault();
+  var started = Date.now();
+  var fill = el('holdfill');
+  state.holdTimer = setInterval(function(){
+    var p = Math.min(1, (Date.now() - started) / 2000);
+    if (fill) fill.style.width = (p * 100) + '%';
+    if (p >= 1) { holdStop(); setScreen('run'); if (el('holdfill')) el('holdfill').style.width = '0'; }
+  }, 40);
+}
+function holdStop(){
+  if (state.holdTimer) { clearInterval(state.holdTimer); state.holdTimer = null; }
+  var fill = el('holdfill');
+  if (fill) fill.style.width = '0';
+}
+
+/* ---------- 이벤트 ---------- */
+function onClick(ev){
+  var t = ev.target;
+  var btn = t && t.closest ? t.closest('[data-act]') : null;
+  if (!btn) return;
+  var act = btn.getAttribute('data-act');
+  if (act === 'close') { hide(); return; }
+  if (act === 'start') { begin(false); return; }
+  if (act === 'resume') { resumeDraft(); return; }
+  if (act === 'draftsave') { draftSaveNow(); return; }
+  if (act === 'draftdrop') { lsDel(); showDraft(null); return; }
+  if (act === 'lock') { paint(); var tt = el('toast'); if (tt) tt.style.display = 'none';
+                        setScreen('lock'); return; }
+  if (act === 'stop') { finish(); return; }
+  if (act === 'more') { more(); return; }
+  if (act === 'save') { save(); return; }
+  if (act === 'discard') { discard(); return; }
+}
+function onHoldDown(ev){
+  if (ev && ev.currentTarget && ev.currentTarget.setPointerCapture && ev.pointerId !== undefined) {
+    try { ev.currentTarget.setPointerCapture(ev.pointerId); } catch (e) {}
+  }
+  holdStart(ev);
+}
+
+var draftCache = null;
+function showDraft(d){
+  draftCache = d;
+  var box = el('draft');
+  if (!box) return;
+  if (!d) { box.style.display = 'none'; return; }
+  box.style.display = 'flex';
+  var v = el('draftv');
+  if (v) {
+    var km = ((d.dm || 0) / 1000).toFixed(2);
+    v.textContent = '달린 거리 ' + km + 'km · ' + fmtTime((d.el || 0) * 1000) + ' (최근 ' + Math.round((Date.now() - d.at) / 60000) + '분 전까지)';
+  }
+}
+function resumeDraft(){
+  if (!draftCache) return;
+  var d = draftCache;
+  state.points = (d.pts || []).map(function(p){ return {la:p[0], lo:p[1], t:p[2], acc:null}; });
+  state.distanceM = d.dm || 0;
+  state.spikes = d.sp || 0;
+  state.dropped = d.dr || 0;
+  state.startedMs = Date.now() - (d.el || 0) * 1000;
+  state.pausedMs = 0;
+  showDraft(null);
+  begin(true);
+}
+function draftSaveNow(){
+  if (!draftCache) return;
+  var d = draftCache;
+  var km = (d.dm || 0) / 1000;
+  var ms = (d.el || 0) * 1000;
+  var pace = km > 0.01 ? (ms / 1000) / km : null;
+  if (d.pts && d.pts.length) {
+    state.points = d.pts.map(function(p){ return {la:p[0], lo:p[1], t:p[2], acc:null}; });
+  }
+  state.distanceM = d.dm || 0;
+  state.startedMs = Date.now() - ms;
+  state.pausedMs = 0;
+  state.frozenMs = ms;
+  if (el('dkm')) el('dkm').textContent = km.toFixed(2);
+  if (el('dtime')) el('dtime').textContent = fmtTime(ms);
+  if (el('dpace')) el('dpace').textContent = fmtPace(pace);
+  setScreen('done');
+}
+
+function onVis(){
+  if (!state.running) return;
+  if (D.visibilityState === 'visible') {
+    if (state.hiddenAt && Date.now() - state.hiddenAt > 20000) {
+      toast('화면을 벗어난 동안 GPS가 멈춰 거리가 조금 빠졌을 수 있어요.');
+    }
+    state.hiddenAt = 0;
+    requestWake();
+  } else {
+    state.hiddenAt = Date.now();
+    saveDraft();
+  }
+}
+
+/* ---------- DOM 생성 ---------- */
+function buildStyle(){
+  styleEl = D.createElement('style');
+  styleEl.id = 'sj-live-style';
+  styleEl.textContent = CONF.css;
+  (D.head || D.documentElement).appendChild(styleEl);
+}
+function buildRoot(){
+  root = D.createElement('div');
+  root.id = 'sj-live-root';
+  root.setAttribute('role', 'dialog');
+  root.setAttribute('aria-label', '실시간 러닝 측정');
+  root.innerHTML = TPL;
+  (D.body || D.documentElement).appendChild(root);
+  root.addEventListener('click', onClick, true);
+  var hold = q('[data-act="hold"]');
+  if (hold) {
+    hold.addEventListener('pointerdown', onHoldDown);
+    ['pointerup', 'pointercancel', 'pointerleave'].forEach(function(name){
+      hold.addEventListener(name, holdStop);
+    });
+    hold.addEventListener('contextmenu', function(e){ e.preventDefault(); });
+  }
+  D.addEventListener('visibilitychange', onVis);
+}
+function hide(){
+  if (root) root.style.display = 'none';
+  if (!state.running) { stopWatch(); releaseWake(); }
+  if (typeof P.__sjLiveHidden === 'function') P.__sjLiveHidden();
+}
+function ensure(){
+  if (!root) return;
+  if (!root.parentNode) (D.body || D.documentElement).appendChild(root);
+}
+function forceClose(){
+  if (root && root.parentNode) root.parentNode.removeChild(root);
+  root = null;
+}
+function destroy(){
+  state.running = false;
+  stopWatch();
+  releaseWake();
+  if (state.timer) { clearInterval(state.timer); state.timer = null; }
+  holdStop();
+  D.removeEventListener('visibilitychange', onVis);
+  forceClose();
+  if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
+  styleEl = null;
+  try { delete P[KEY]; } catch (e) { P[KEY] = null; }
+}
+
+buildStyle();
+buildRoot();
+showDraft(loadDraft());
+P[KEY] = {version:CONF.v, nonce:CONF.nonce, ensure:ensure, destroy:destroy, state:state};
+"""
+
+_PANEL_HTML = """<!DOCTYPE html><html><head><meta charset="utf-8">
+<style>html,body{margin:0;padding:0;background:transparent;overflow:hidden;}</style></head>
+<body>
+<script>
+(function(){
+  var CONF = __CONF__;
+  var TPL = __TPL__;
+  var CODE = __CODE__;
+  function boot(){
+    var P = window.parent;
+    if (!P || P === window || !P.document) return false;
+    try {
+      if (!P.__sjLiveRun || P.__sjLiveRun.version !== CONF.v || P.__sjLiveRun.nonce !== CONF.nonce) {
+        var fn = new P.Function('CONF', 'TPL', CODE);
+        fn(CONF, TPL);
+      } else if (P.__sjLiveRun.ensure) {
+        P.__sjLiveRun.ensure();
+      }
+      return true;
+    } catch (e) { return false; }
+  }
+  boot();
+})();
+</script>
+</body></html>"""
+
+
+def panel_html(user: dict, nonce: int) -> str:
+    """부모 문서에 실시간 측정 오버레이를 심는 컴포넌트 HTML(테스트에서도 이 함수로 검사)."""
+    conf = {
+        "v": LIVE_VERSION,
+        "nonce": int(nonce),
+        "css": _CSS,
+        "draftKey": draft_key(user),
+        "draftTtl": DRAFT_TTL_SEC,
+        "accMax": ACC_MAX_M,
+        "spikeMax": SPIKE_MAX_KMH,
+        "minStep": MIN_STEP_M,
+        "resetAfter": SPIKE_RESET_AFTER,
+        "maxPoints": MAX_ROUTE_POINTS,
+        "chunk": PARAM_CHUNK,
+        "pCount": PARAM_COUNT,
+        "pPrefix": PARAM_PREFIX,
+        "pCourse": PARAM_COURSE,
+        "pShare": PARAM_SHARE,
+    }
+    return (_PANEL_HTML
+            .replace("__CONF__", json.dumps(conf, ensure_ascii=False))
+            .replace("__TPL__", json.dumps(_TPL, ensure_ascii=False))
+            .replace("__CODE__", json.dumps(_CONTROLLER, ensure_ascii=False)))
+
+
+def draft_key(user: dict) -> str:
+    return f"{DRAFT_KEY_BASE}_{user.get('id', 'anon')}"
+
+
+def clear_draft_html(user: dict) -> str:
+    """저장을 마치고 돌아왔을 때 브라우저의 임시 저장을 지우는 작은 스크립트."""
+    key = json.dumps(draft_key(user))
+    return ("<!DOCTYPE html><html><head><meta charset='utf-8'></head><body><script>"
+            "(function(){try{window.parent.localStorage.removeItem(" + key + ");}catch(e){}})();"
+            "</script></body></html>")
+
+
+# =============================================================================
+# 4) Streamlit 연결 — 화면 부착 · 측정 결과 저장
+# =============================================================================
+def mount_panel(user: dict, nonce: int) -> None:
+    """실시간 측정 오버레이를 부모 문서에 심는다(iframe 자체는 높이 0)."""
+    components.html(panel_html(user, nonce), height=0, scrolling=False)
+
+
+def clear_draft(user: dict) -> None:
+    try:
+        components.html(clear_draft_html(user), height=0, scrolling=False)
+    except Exception:
+        pass
+
+
+def handle_return(user: dict) -> bool:
+    """URL에 실려 돌아온 실시간 측정 결과를 저장하고 러닝 화면으로 보낸다.
+
+    새로고침·다른 앱에서 돌아왔을 때 app.py가 가장 먼저 부른다(페이지와 무관하게 처리).
+    한 번 처리하면 URL의 측정 값(lrn·lr0..·lrc·lrs)을 지워 같은 기록이 두 번 저장되지 않게 한다.
+    """
+    try:
+        params = st.query_params
+    except Exception:
+        return False
+    payload = pending_from_query(params)
+    if not payload:
+        return False
+    # 측정 값만 지운다(다른 쿼리 파라미터는 그대로 둔다) — 같은 기록이 두 번 저장되지 않게
+    for key in _param_keys() + [f"{PARAM_PREFIX}{i}" for i in range(200)]:
+        try:
+            if key in st.query_params:
+                del st.query_params[key]
+        except Exception:
+            pass
+    ok, msg, rid = save_payload(user, payload)
+    st.session_state["page"] = "runs"
+    st.session_state["live_run_panel"] = False
+    if ok:
+        st.session_state["last_run_id"] = rid
+        clear_draft(user)
+    from utils.flash import flash  # 순환 import 방지
+    flash(msg + (" · 실시간 측정 기록으로 저장했어요" if ok else ""), "success" if ok else "error")
+    return True

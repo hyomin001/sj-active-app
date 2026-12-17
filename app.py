@@ -9,7 +9,7 @@ import datetime as dt
 import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
-from utils import db, logic, session, ui
+from utils import db, logic, session, ui, liverun
 from utils import diag
 from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS
 from utils.flash import flash, show_flashes
@@ -267,6 +267,12 @@ def main():
     user = db.get_user_row(fresh)
     st.session_state["user"] = user
     db.touch_presence(user)
+
+    # ---- 실시간 측정을 마치고 URL에 결과를 싣고 돌아온 경우: 페이지와 무관하게 먼저 저장 ----
+    try:
+        liverun.handle_return(user)
+    except Exception:
+        pass
 
     # 지난 주 라이벌 자동 정산 + 뱃지 자동 지급(5분에 한 번)
     if st.session_state.get("badge_checked_at", 0) < (dt.datetime.now().timestamp() - 300):
