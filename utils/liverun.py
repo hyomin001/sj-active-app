@@ -476,7 +476,9 @@ _CSS = """
 #sj-live-root .sjlv-warn{border:1px solid rgba(255,201,58,.42);border-radius:16px;padding:13px 14px;
  background:linear-gradient(135deg,rgba(255,201,58,.12),rgba(19,26,30,.96));}
 #sj-live-root .sjlv-warn-h{font-weight:900;font-size:13.5px;margin-bottom:6px;color:#FFC93A;}
-#sj-live-root .sjlv-warn ul{margin:0;padding-left:16px;font-size:12.2px;line-height:1.6;color:#DDE6E2;}
+#sj-live-root .sjlv-warn ul{margin:0;padding-left:18px;font-size:12.2px;line-height:1.6;color:#DDE6E2;
+ list-style:disc outside !important;}
+#sj-live-root .sjlv-warn li{display:list-item;list-style:disc outside !important;margin-left:2px;}
 #sj-live-root .sjlv-warn b{color:#fff;}
 #sj-live-root .sjlv-msg{font-size:12.5px;color:#9FB0B6;text-align:center;line-height:1.5;}
 #sj-live-root .sjlv-btn{appearance:none;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);
