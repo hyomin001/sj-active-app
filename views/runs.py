@@ -160,6 +160,7 @@ def _last_run_feedback(user: dict) -> None:
         ui.md(ui.section("내가 달린 경로", f'{logic.fmt_km(run.get("distance_km"))}km · GPX 지도'))
         mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "오늘 러닝"}],
                                         height=300), height=300)
+        _gpx_download(run, key_prefix="last_run")
     c1, c2 = st.columns(2)
     with c1:
         if st.button("🤖 AI 코치 자세히 보기", key="last_run_coach", type="primary", use_container_width=True):
@@ -197,6 +198,18 @@ def _live_run_section(user: dict) -> None:
     if opened:
         liverun.mount_panel(user, int(st.session_state.get("live_run_nonce", 0)))
         st.caption("측정 화면이 안 보이면 위의 '📡 실시간 측정 시작'을 다시 눌러 주세요.")
+
+
+# ---------------------------------------------------------------- GPX 내려받기
+def _gpx_download(run: dict, key_prefix: str = "run") -> None:
+    """저장된 경로를 표준 GPX 1.1 파일로 내려받는 버튼(경로가 없으면 아무것도 그리지 않음)."""
+    data = gpx.build_run_gpx(run)
+    if not data:
+        return
+    st.download_button("📥 GPX 파일 다운로드", data=data, file_name=gpx.gpx_filename(run),
+                       mime="application/gpx+xml", use_container_width=True,
+                       key=f"gpxdl_{key_prefix}_{run.get('_id')}",
+                       help="가밈·삼성헬스·스트라바에 그대로 올릴 수 있는 GPX 1.1 파일이에요.")
 
 
 # ---------------------------------------------------------------- 기록 등록
@@ -524,6 +537,7 @@ def render(user: dict):
                                     ok, msg = db.delete_run(uid, str(r["_id"]))
                                 flash(msg, "success" if ok else "error")
                                 st.rerun()
+                        _gpx_download(r, key_prefix="mine")
                         if st.session_state.get("edit_run_mine") == str(r["_id"]):
                             _run_edit_form(user, r, "mine")
 

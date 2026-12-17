@@ -234,3 +234,144 @@ def gpx_summary(info: dict) -> str:
     if info.get("elev_gain_m"):
         parts.append(f"⛰ +{info['elev_gain_m']}m")
     return " · ".join(parts)
+
+
+# ============================================================
+# GPX 1.1 쓰기 — 실시간 측정·저장된 기록의 경로를 파일로 내려준다
+# ============================================================
+GPX_NS = "http://www.topografix.com/GPX/1/1"
+
+
+def _point_parts(point) -> Optional[dict]:
+    """[lat, lon], [lat, lon, ele], {"lat","lon","ele","t"} → 표준 dict. 이상값은 None."""
+    if isinstance(point, dict):
+        lat, lon = point.get("lat"), point.get("lon")
+        ele, t = point.get("ele"), point.get("t")
+    else:
+        try:
+            lat, lon = point[0], point[1]
+        except (TypeError, ValueError, IndexError):
+            return None
+        ele = point[2] if len(point) > 2 else None
+        t = point[3] if len(point) > 3 else None
+    try:
+        lat, lon = float(lat), float(lon)
+    except (TypeError, ValueError):
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    out = {"lat": lat, "lon": lon, "ele": None, "t": None}
+    try:
+        if ele is not None:
+            out["ele"] = float(ele)
+    except (TypeError, ValueError):
+        pass
+    try:
+        if t is not None:
+            out["t"] = float(t)
+    except (TypeError, ValueError):
+        pass
+    return out
+
+
+def build_gpx(points, name: str = "", start: Optional[datetime] = None,
+              duration_sec: Optional[float] = None) -> bytes:
+    """경로 좌표 → GPX 1.1 파일(bytes, UTF-8).
+
+    points: [[lat, lon], [lat, lon, ele], [lat, lon, ele, t]] 또는
+            [{"lat","lon","ele","t"}, ...]
+    start:  출발 시각(datetime). 있으면 <time>을 채운다(UTC 'Z' 표기).
+    duration_sec: 점마다 시각이 없을 때 start~start+duration_sec 사이로 고르게 나눠 넣는다
+                  (실시간 측정 기록은 좌표만 저장되므로 이 방식으로 시각을 되살린다).
+
+    GPX 1.1 스키마 순서(metadata → trk → trkseg → trkpt)를 지켜
+    가민·스트라바·삼성헬스에서 그대로 읽힌다. 점이 2개 미만이면 ValueError.
+    """
+    pts = [p for p in (_point_parts(raw) for raw in (points or [])) if p]
+    if len(pts) < 2:
+        raise ValueError("GPX로 만들 좌표가 2개 미만이에요.")
+
+    ET.register_namespace("", GPX_NS)
+    root = ET.Element(f"{{{GPX_NS}}}gpx", {
+        "version": "1.1",
+        "creator": "RunEveryDay",
+    })
+    label = (name or "").strip()[:80] or "RunEveryDay 러닝"
+
+    meta = ET.SubElement(root, f"{{{GPX_NS}}}metadata")
+    ET.SubElement(meta, f"{{{GPX_NS}}}name").text = label
+    if start is not None:
+        if start.tzinfo is None:
+            start = start.replace(tzinfo=KST)
+        ET.SubElement(meta, f"{{{GPX_NS}}}time").text = _iso_utc(start)
+
+    trk = ET.SubElement(root, f"{{{GPX_NS}}}trk")
+    ET.SubElement(trk, f"{{{GPX_NS}}}name").text = label
+    ET.SubElement(trk, f"{{{GPX_NS}}}type").text = "running"
+    seg = ET.SubElement(trk, f"{{{GPX_NS}}}trkseg")
+
+    dur = float(duration_sec or 0)
+    step = dur / float(len(pts) - 1) if dur > 0 else 0.0
+    for idx, p in enumerate(pts):
+        trkpt = ET.SubElement(seg, f"{{{GPX_NS}}}trkpt", {
+            "lat": f"{p['lat']:.6f}", "lon": f"{p['lon']:.6f}"})
+        if p["ele"] is not None:
+            ET.SubElement(trkpt, f"{{{GPX_NS}}}ele").text = f"{p['ele']:.1f}"
+        when = None
+        if start is not None:
+            if p["t"] is not None:
+                # 점에 초 단위 시각이 있으면 출발 시각 기준 경과 초로 본다
+                when = start + timedelta(seconds=p["t"] if p["t"] < 86400 else p["t"] - start.timestamp())
+            elif step:
+                when = start + timedelta(seconds=step * idx)
+            else:
+                when = start
+        if when is not None:
+            ET.SubElement(trkpt, f"{{{GPX_NS}}}time").text = _iso_utc(when)
+
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _iso_utc(when: datetime) -> str:
+    """datetime → GPX 표준 시각('2026-12-17T01:23:45Z')."""
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=KST)
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def run_start(run: dict) -> Optional[datetime]:
+    """저장된 러닝 기록의 출발 시각(date + run_time, KST). 값이 없으면 None."""
+    try:
+        day = datetime.fromisoformat(str(run.get("date")))
+    except (TypeError, ValueError):
+        return None
+    hhmm = str(run.get("run_time") or "").strip()
+    try:
+        hh, mm = (int(x) for x in hhmm.split(":")[:2])
+    except (TypeError, ValueError):
+        hh, mm = 0, 0
+    return day.replace(hour=max(0, min(23, hh)), minute=max(0, min(59, mm)),
+                       second=0, tzinfo=KST)
+
+
+def build_run_gpx(run: dict) -> Optional[bytes]:
+    """저장된 러닝 기록(dict) → GPX bytes. 경로가 없으면 None."""
+    points = run.get("route_points") or run.get("gpx_points") or []
+    if len(points) < 2:
+        return None
+    try:
+        return build_gpx(points, name=run.get("course") or "RunEveryDay 러닝",
+                         start=run_start(run), duration_sec=run.get("duration_sec"))
+    except (ValueError, TypeError):
+        return None
+
+
+def gpx_filename(run: dict) -> str:
+    """내려받을 파일 이름 — 예: runday_2026-12-17_5.2km.gpx"""
+    date = str(run.get("date") or "").replace("-", "")[:8] or "run"
+    km = run.get("distance_km") or 0
+    try:
+        km_txt = f"{float(km):.1f}"
+    except (TypeError, ValueError):
+        km_txt = "0.0"
+    return f"runday_{date}_{km_txt}km.gpx"

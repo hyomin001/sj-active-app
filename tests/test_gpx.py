@@ -79,3 +79,108 @@ def test_gpx_summary_contains_key_numbers():
     summary = gpx.gpx_summary(info)
     assert "km" in summary and "포인트 3개" in summary and "+" in summary
     assert gpx.gpx_summary({"ok": False}) == ""
+
+
+# ============================================================
+# v3.2.0 — GPX 1.1 쓰기(build_gpx): 실시간 측정·저장 기록 다운로드
+# ============================================================
+import xml.etree.ElementTree as ET
+
+import mongomock
+
+from utils import db
+from utils import gpx as gpx_mod
+from utils.constants import SECURITY_QUESTIONS
+
+
+@pytest.fixture()
+def fresh_db():
+    client = mongomock.MongoClient()
+    database = client["sj_gpx_test"]
+    db.set_db_for_test(database)
+    db.init_indexes()
+    yield database
+    db.set_db_for_test(None)
+
+
+def _make_user(username="gpxwriter", nickname="GPX러너"):
+    ok, msg = db.create_user(username, "pw123456", nickname, "경기",
+                             SECURITY_QUESTIONS[0], "수원", "")
+    assert ok, msg
+    return db.get_user_row(db.authenticate(username, "pw123456"))
+
+GPXNS = "{http://www.topografix.com/GPX/1/1}"
+
+
+def sample_points(n=11, step_m=4.0):
+    d_lat = step_m / 111195.0
+    return [[37.2512 + i * d_lat, 127.0432] for i in range(n)]
+
+
+def test_build_gpx_is_valid_gpx_11():
+    from datetime import datetime, timedelta, timezone
+    start = datetime(2026, 12, 17, 19, 30, tzinfo=timezone(timedelta(hours=9)))
+    raw = gpx_mod.build_gpx(sample_points(11), name="수원천 야간런", start=start, duration_sec=40)
+    assert raw.startswith(b"<?xml")
+    root = ET.fromstring(raw)
+    assert root.tag == GPXNS + "gpx"
+    assert root.get("version") == "1.1"
+    assert root.get("creator") == "RunEveryDay"
+    assert root.find(GPXNS + "metadata/" + GPXNS + "name").text == "수원천 야간런"
+    pts = root.findall(".//" + GPXNS + "trkpt")
+    assert len(pts) == 11
+    assert pts[0].get("lat") == "37.251200"
+    assert pts[0].get("lon") == "127.043200"
+    # 출발 시각은 UTC 'Z' 표기(19:30 KST = 10:30 UTC)
+    times = [p.find(GPXNS + "time").text for p in pts]
+    assert times[0] == "2026-12-17T10:30:00Z"
+    assert times[-1] == "2026-12-17T10:30:40Z"       # 40초를 10등분
+
+
+def test_build_gpx_roundtrips_through_parser():
+    pts = sample_points(41)
+    raw = gpx_mod.build_gpx(pts, name="실시간 측정")
+    info = gpx_mod.parse_gpx(raw)
+    assert info["ok"], info.get("error")
+    assert info["raw_points"] == 41
+    # 파서가 읽은 거리 ≈ 원래 좌표 거리(160m)
+    assert info["distance_km"] == pytest.approx(0.16, abs=0.01)
+
+
+def test_build_gpx_keeps_elevation_and_needs_two_points():
+    raw = gpx_mod.build_gpx([[37.25, 127.04, 32.5], [37.251, 127.04, 35.0]])
+    root = ET.fromstring(raw)
+    eles = [e.text for e in root.findall(".//" + GPXNS + "ele")]
+    assert eles == ["32.5", "35.0"]
+    with pytest.raises(ValueError):
+        gpx_mod.build_gpx([[37.25, 127.04]])
+    with pytest.raises(ValueError):
+        gpx_mod.build_gpx([])
+
+
+def test_build_gpx_skips_bad_points_and_uses_name_default():
+    raw = gpx_mod.build_gpx([[37.25, 127.04], ["x", 1], [999, 0], [37.251, 127.04]])
+    root = ET.fromstring(raw)
+    assert len(root.findall(".//" + GPXNS + "trkpt")) == 2
+    assert root.find(GPXNS + "metadata/" + GPXNS + "name").text == "RunEveryDay 러닝"
+
+
+def test_build_run_gpx_from_saved_record(fresh_db):
+    user = _make_user()
+    ok, msg, rid = db.save_run(user, "2026-12-16", 5.2, 0, 30, 0, course="수원천 야간런",
+                               run_time="19:30", route_points=sample_points(21),
+                               source="gpx", gpx_name="실시간 측정")
+    assert ok, msg
+    run = db.get_run(rid)
+    raw = gpx_mod.build_run_gpx(run)
+    assert raw is not None
+    info = gpx_mod.parse_gpx(raw)
+    assert info["ok"] and info["raw_points"] == 21
+    # 기록의 출발 시각(19:30 KST)이 GPX time으로 들어간다
+    root = ET.fromstring(raw)
+    assert root.find(".//" + GPXNS + "time").text == "2026-12-16T10:30:00Z"
+    assert gpx_mod.gpx_filename(run) == "runday_20261216_5.2km.gpx"
+    # 경로가 없는 기록은 None
+    ok, msg, rid2 = db.save_run(user, "2026-12-15", 3.0, 0, 20, 0)
+    assert ok, msg
+    assert gpx_mod.build_run_gpx(db.get_run(rid2)) is None

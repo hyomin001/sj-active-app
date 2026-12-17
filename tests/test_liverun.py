@@ -401,6 +401,10 @@ def test_handle_return_saves_and_opens_runs_page():
     assert saved[0]["distance_km"] == pytest.approx(0.24, abs=0.01)
     text = "\n".join(m.value or "" for m in at.markdown)
     assert "AI 코치 피드백" in text
+    # 저장하자마자 그날 뛴 지도(경로)가 내 기록 화면에 바로 보인다
+    assert "내가 달린 경로" in text
+    downloads = [d.label or "" for d in at.get("download_button")]
+    assert any("GPX 파일 다운로드" in lb for lb in downloads), downloads
     # URL에 남은 측정 값은 지워져 다시 저장되지 않는다
     assert not at.query_params
 
