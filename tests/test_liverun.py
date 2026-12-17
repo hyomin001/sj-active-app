@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""실시간 측정(v3.2.1) 테스트 — 거리·페이스 계산, 좌표 필터(정확도·튐·흔들림),
-저장 연계(db.save_run·EXP·경로), 주의사항 문구, 잠금·화면 꺼짐 방지·실시간 미니 지도 UI를 검증한다.
+"""실시간 측정(v3.2.2) 테스트 — 거리·페이스 계산, 좌표 필터(정확도·튐·흔들림),
+저장 연계(db.save_run·EXP·경로), 주의사항·정밀 위치 안내 문구, 잠금·화면 꺼짐 방지·실시간 미니 지도 UI를 검증한다.
 
 브라우저에서 실제로 도는 JS는 여기서 실행할 수 없으므로
 ① 파이썬 쪽 같은 규칙(LiveTracker)을 촘촘히 테스트하고
@@ -308,6 +308,52 @@ def test_save_payload_defaults_course():
     assert db.get_run(rid)["course"] == liverun.DEFAULT_COURSE
 
 
+def test_notice_has_precise_location_guide_toggle():
+    """v3.2.2: 주의사항 카드 아래에 접었다 펴는 '정밀 위치 켜는 방법' 안내."""
+    text = liverun.notice_html()
+    # 접힌 채로 두고 누르면 펼쳐지는 details/summary — 주의사항 불릿 다음에 온다
+    assert "<details" in text and "<summary" in text
+    assert "</ul>" in text and text.index("</ul>") < text.index("<details")
+    assert "<details open" not in text          # 평소엔 깔끔하게 접혀 있어야 한다
+    assert "정밀 위치 켜는 방법" in text
+    # 안드로이드(갤럭시) 경로
+    assert "안드로이드" in text and "갤럭시" in text
+    assert "애플리케이션" in text and "Chrome" in text and "삼성 인터넷" in text
+    assert "권한" in text and "앱 사용 중에만 허용" in text and "정확한 위치 사용" in text
+    # 아이폰 경로
+    assert "아이폰" in text and "개인정보 보호 및 보안" in text and "위치 서비스" in text
+    assert "Safari" in text and "앱을 사용하는 동안" in text and "정확한 위치" in text
+    # 공통 — 실내에서는 ±2000m
+    assert "실내" in text and "±2000m" in text and "실외" in text
+
+
+def test_weak_banner_has_guide_toggle():
+    """v3.2.2: 측정 중 '신호 약함' 배너 안의 '❓ 켜는 법' 토글(배너 문구가 버튼을 지우지 않는다)."""
+    tpl = liverun._TPL
+    assert 'data-el="mapbanner"' in tpl and 'data-el="mapbannertext"' in tpl
+    assert 'data-act="guide"' in tpl and "❓ 켜는 법" in tpl
+    assert 'data-el="mapguide"' in tpl and 'aria-expanded="false"' in tpl
+    guide_tag = tpl.split('data-el="mapguide"')[1][:80]
+    assert "hidden" in guide_tag                       # 처음엔 접혀 있다
+    for needle in ("안드로이드", "갤럭시", "애플리케이션", "권한", "삼성 인터넷",
+                   "아이폰", "개인정보 보호 및 보안", "위치 서비스", "Safari",
+                   "앱을 사용하는 동안", "정확한 위치", "±2000m", "실외"):
+        assert needle in tpl, needle
+    js = liverun._CONTROLLER
+    assert "function toggleGuide()" in js and "function closeGuide()" in js
+    assert "act === 'guide'" in js
+    # 배너 문구는 전용 노드에만 쓴다(textContent로 배너를 통째로 덮으면 버튼이 사라진다)
+    banner_fn = js.split("function showWeakBanner")[1].split("function onPos")[0]
+    assert "el('mapbannertext')" in banner_fn
+    assert "b.textContent" not in banner_fn
+    # 배너 자체는 지도 클릭을 막지 않지만, 버튼·안내는 눌려야 한다
+    css = liverun._CSS
+    assert ".sjlv-guideb" in css and ".sjlv-mapguide" in css
+    assert "pointer-events:auto" in css
+    assert ".sjlv-mapguide[hidden]{display:none!important;}" in css
+    assert "max-height:calc(100% - 16px)" in css     # 펼쳐도 지도 영역(220px) 안에 들어간다
+
+
 # ------------------------------------------------------- 안내 문구·잠금 UI·JS
 def test_notice_explains_browser_limits():
     text = liverun.notice_html()
@@ -395,7 +441,7 @@ def test_panel_html_carries_config_and_escapes():
     assert str(liverun.SPIKE_MAX_KMH) in html
     assert liverun.LEAFLET_JS_URL in html and liverun.LEAFLET_CSS_URL in html
     assert liverun.TILE_URL in html or liverun.TILE_URL.replace("/", "\\/") in html
-    assert liverun.LIVE_VERSION == "2"
+    assert liverun.LIVE_VERSION == "3"
     assert "</script>" in html
     # 주입 값이 JS 문자열을 깨뜨리지 않는다
     assert "\\u" not in liverun.panel_html(user, 1).split("var TPL")[0][:0] or True

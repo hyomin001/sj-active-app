@@ -1,5 +1,10 @@
 # -*- coding: utf-8 -*-
-"""실시간 러닝 측정 — GPS 추적 · 실시간 미니 지도 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.1).
+"""실시간 러닝 측정 — GPS 추적 · 실시간 미니 지도 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.2).
+
+v3.2.2: '정밀 위치(정확한 위치)' 켜는 방법을 두 곳에 넣었다 — ① 러닝 탭 주의사항 카드의
+접었다 펴는 `<details>` 안내 ② 측정 중 '신호 약함(acc > 100m)' 배너의 `❓ 켜는 법` 토글.
+브라우저에서는 '정확한 위치'를 켜야 위성이 잡히므로, 실내에서 ±2000m로 잡히는 사용자가
+설정 화면을 헤매지 않게 안드로이드(갤럭시)/아이폰 경로를 그대로 적어 둔다.
 
 왜 Streamlit 위젯이 아니라 부모 문서에 직접 그리나
 --------------------------------------------------
@@ -33,7 +38,8 @@ import streamlit.components.v1 as components
 
 from utils import db, logic
 
-LIVE_VERSION = "2"
+# 오버레이 DOM 구조(배너 안내 토글)가 바뀌면 올린다 — 부모 문서에 남은 옛 오버레이를 버리고 새로 그린다.
+LIVE_VERSION = "3"
 
 # ---- 수집·저장 규칙(브라우저 JS와 같은 값 — 양쪽 테스트로 맞춘다) ----
 ACC_GOOD_M = 30.0         # 이 안쪽이면 배지 '정밀'
@@ -463,6 +469,14 @@ def notice_html() -> str:
     <li>달리는 중 새로고침돼도 <b>진행 상황이 {DRAFT_TTL_SEC // 3600}시간 동안 임시 저장</b>돼 이어서 측정할 수 있어요.</li>
     <li><b>±{int(ACC_MAX_M)}m보다 정확도가 나쁘면(실내·기지국 위치) 거리는 쌓지 않고 지도에 현재 위치만 보여 줘요.</b> 배지에 <b>'신호 약함'</b>이 뜨면 폰 설정에서 <b>'정밀 위치'</b>를 켜고 실외로 나가 주세요.</li>
   </ul>
+  <details style="margin-top:10px;border-top:1px dashed rgba(255,201,58,.35);padding-top:9px">
+    <summary style="cursor:pointer;font-weight:900;font-size:12.8px;color:#FFD166;line-height:1.45">📍 정밀 위치 켜는 방법 (안드로이드 · 아이폰) <span style="font-weight:700;font-size:11px;color:#8A99A0">— 눌러서 접기/펼치기</span></summary>
+    <div style="margin-top:8px;font-size:12px;line-height:1.62;color:#DDE6E2">
+      <div style="margin-top:6px"><b style="color:#FFFFFF">안드로이드(갤럭시)</b> — 설정 → 애플리케이션 → Chrome(또는 삼성 인터넷) → 권한 → 위치 → <b style="color:#FFFFFF">앱 사용 중에만 허용</b> + <b style="color:#FFFFFF">정확한 위치 사용</b> ON</div>
+      <div style="margin-top:6px"><b style="color:#FFFFFF">아이폰</b> — 설정 → 개인정보 보호 및 보안 → 위치 서비스 → Safari(또는 Chrome) → <b style="color:#FFFFFF">앱을 사용하는 동안</b> + <b style="color:#FFFFFF">정확한 위치</b> ON</div>
+      <div style="margin-top:6px"><b style="color:#FFFFFF">공통</b> — 건물 안(실내)에서는 위성 신호가 막혀 <b style="color:#FFFFFF">±2000m</b>로 잡힐 수 있으니 실외로 나가 주세요.</div>
+    </div>
+  </details>
 </div>
 """
 
@@ -541,7 +555,18 @@ _CSS = """
 #sj-live-root .sjlv-mapbanner{position:absolute;left:8px;right:8px;bottom:8px;z-index:750;display:none;
  background:rgba(19,26,30,.95);border:1px solid rgba(255,159,71,.6);color:#FFE2B8;font-size:11.3px;
  font-weight:700;line-height:1.45;padding:8px 10px;border-radius:12px;text-align:left;
- box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none;}
+ box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none;
+ max-height:calc(100% - 16px);overflow-y:auto;-webkit-overflow-scrolling:touch;}
+/* 배너 안 '❓ 켜는 법' 버튼과 펼친 안내만 누를 수 있게(배너 자체는 지도 클릭을 막지 않는다) */
+#sj-live-root .sjlv-guideb{pointer-events:auto;display:inline-flex;align-items:center;gap:4px;margin-top:7px;
+ background:rgba(255,255,255,.09);border:1px solid rgba(255,159,71,.55);color:#FFE2B8;
+ font-family:inherit;font-size:11px;font-weight:900;padding:6px 10px;border-radius:999px;line-height:1.2;}
+#sj-live-root .sjlv-guideb:active{opacity:.85;}
+#sj-live-root .sjlv-mapguide{pointer-events:auto;display:flex;flex-direction:column;gap:5px;margin-top:7px;
+ font-size:11px;font-weight:600;line-height:1.5;color:#DDE6E2;}
+#sj-live-root .sjlv-mapguide[hidden]{display:none!important;}
+#sj-live-root .sjlv-mapguide b{color:#fff;font-weight:900;}
+#sj-live-root .sjlv-mapguide .m{color:#FFC93A;font-weight:900;}
 #sj-live-root .sjlv-meicon{background:transparent;border:0;}
 #sj-live-root .sjlv-me{position:relative;width:22px;height:22px;}
 #sj-live-root .sjlv-me i{position:absolute;inset:0;border-radius:50%;background:rgba(182,255,59,.28);
@@ -646,7 +671,15 @@ _TPL = """
     <div class="sjlv-mapwrap">
       <div class="sjlv-map" data-el="map" aria-label="실시간 위치 지도"></div>
       <div class="sjlv-mapwait" data-el="mapwait">위치 잡는 중...</div>
-      <div class="sjlv-mapbanner" data-el="mapbanner"></div>
+      <div class="sjlv-mapbanner" data-el="mapbanner">
+        <div class="sjlv-mapbanner-t" data-el="mapbannertext"></div>
+        <button class="sjlv-guideb" type="button" data-act="guide" aria-expanded="false" aria-controls="sjlv-mapguide">❓ 켜는 법</button>
+        <div class="sjlv-mapguide" data-el="mapguide" id="sjlv-mapguide" hidden>
+          <div><b>안드로이드(갤럭시)</b> 설정 → 애플리케이션 → Chrome(또는 삼성 인터넷) → 권한 → 위치 → <b>'앱 사용 중에만 허용'</b> + <b>'정확한 위치 사용'</b> ON</div>
+          <div><b>아이폰</b> 설정 → 개인정보 보호 및 보안 → 위치 서비스 → Safari(또는 Chrome) → <b>'앱을 사용하는 동안'</b> + <b>'정확한 위치'</b> ON</div>
+          <div><b>공통</b> 건물 안(실내)은 위성 신호가 막혀 <b>±2000m</b>로 잡혀요. 실외로 나가면 바로 잡혀요.</div>
+        </div>
+      </div>
     </div>
   </div>
   <div class="sjlv-actions">
@@ -989,12 +1022,29 @@ function accuracyInfo(acc){
   return {text:'🛰️ ±' + a + 'm · 신호 약함', kind:'warn', weak:true};
 }
 function showWeakBanner(weak, acc){
-  var b = el('mapbanner');
+  var b = el('mapbanner'), t = el('mapbannertext');
   if (!b) return;
-  if (!weak) { b.style.display = 'none'; b.textContent = ''; return; }
-  b.textContent = "현재 대략적 위치(±" + Math.round(acc) + "m)로 잡혀 거리 측정이 대기 중이에요. " +
+  if (!weak) { b.style.display = 'none'; closeGuide(); return; }
+  // 문구는 전용 노드에만 쓴다(배너 안의 '켜는 법' 버튼·안내를 지우지 않게)
+  if (t) t.textContent = "현재 대략적 위치(±" + Math.round(acc) + "m)로 잡혀 거리 측정이 대기 중이에요. " +
     "폰 설정에서 '정밀 위치'를 켜고 실외로 나가 주세요.";
   b.style.display = 'block';
+}
+/* 배너 안 '❓ 켜는 법' — 갤럭시/아이폰 설정 경로를 그 자리에서 펼친다 */
+function closeGuide(){
+  var g = el('mapguide'), btn = q('[data-act="guide"]');
+  if (g) g.hidden = true;
+  if (btn) { btn.setAttribute('aria-expanded', 'false'); btn.textContent = '❓ 켜는 법'; }
+}
+function toggleGuide(){
+  var g = el('mapguide'), btn = q('[data-act="guide"]');
+  if (!g) return;
+  var open = !!g.hidden;
+  g.hidden = !open;
+  if (btn) {
+    btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    btn.textContent = open ? '접기' : '❓ 켜는 법';
+  }
 }
 function onPos(pos){
   var c = pos.coords || {};
@@ -1186,6 +1236,7 @@ function onClick(ev){
   if (act === 'draftdrop') { lsDel(); showDraft(null); return; }
   if (act === 'lock') { paint(); var tt = el('toast'); if (tt) tt.style.display = 'none';
                         setScreen('lock'); return; }
+  if (act === 'guide') { toggleGuide(); return; }
   if (act === 'stop') { finish(); return; }
   if (act === 'more') { more(); return; }
   if (act === 'save') { save(); return; }

@@ -1,4 +1,7 @@
 # -*- coding: utf-8 -*-
+# 2026-12-17: RunEveryDay v3.2.2 — 정밀 위치(정확한 위치) 켜는 방법 안내
+#   · 러닝 탭 주의사항 카드에 접었다 펴는 '📍 정밀 위치 켜는 방법 (안드로이드 · 아이폰)' 토글
+#   · 측정 중 '신호 약함(±100m 초과)' 배너에 '❓ 켜는 법' 버튼 → 갤럭시/아이폰 설정 경로 3줄 펼침
 # 2026-12-17: RunEveryDay v3.2.1 — 실시간 측정 실시간 미니 지도 + GPS 정확도 기준 개선
 #   · 측정 화면(페이스 카드 아래·잠금/종료 버튼 위)에 Leaflet 미니 지도 — 현재 위치·정확도 반경·이동 경로
 #   · 정확도 허용 50m → 100m(정밀 ≤30m / 보통 ≤100m / 신호 약함 >100m)
@@ -26,7 +29,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.2.1"
+APP_VERSION = "3.2.2"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"
