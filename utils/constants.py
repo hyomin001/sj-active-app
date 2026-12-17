@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+# 2026-12-17: RunEveryDay v3.2.1 — 실시간 측정 실시간 미니 지도 + GPS 정확도 기준 개선
+#   · 측정 화면(페이스 카드 아래·잠금/종료 버튼 위)에 Leaflet 미니 지도 — 현재 위치·정확도 반경·이동 경로
+#   · 정확도 허용 50m → 100m(정밀 ≤30m / 보통 ≤100m / 신호 약함 >100m)
+#   · ±2000m 대략적 위치는 거리 누적에서 빼고 지도에만 표시 + '정밀 위치' 안내 배너
 # 2026-12-17: RunEveryDay v3.2.0 — 실시간 러닝 측정(휴대폰 GPS + 화면 꺼짐 방지 + 오터치 방지 잠금)
 #   · 러닝 탭에 '📡 실시간 측정' — 시작 전 주의사항 카드(화면 꺼짐·다른 앱 전환 시 GPS 중단 안내)
 #   · watchPosition(enableHighAccuracy) + 정확도 50m·시속 35km 튐 필터 + Haversine 거리/페이스
@@ -22,7 +26,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.2.0"
+APP_VERSION = "3.2.1"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""실시간 러닝 측정 — GPS 추적 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.0).
+"""실시간 러닝 측정 — GPS 추적 · 실시간 미니 지도 · 화면 꺼짐 방지(Wake Lock) · 오터치 방지 잠금 (v3.2.1).
 
 왜 Streamlit 위젯이 아니라 부모 문서에 직접 그리나
 --------------------------------------------------
@@ -9,10 +9,12 @@ Streamlit 컴포넌트 iframe 안에서는 두 가지가 모두 어렵기 때문
 `utils/loading.py`와 같은 방식으로 **부모 문서(앱 iframe)의 DOM에 직접** 오버레이를 심는다.
 
 - `navigator.geolocation.watchPosition({enableHighAccuracy:true})` → 좌표
-- 정확도 50m 초과·시속 35km 초과 점프는 버린다(3번 연속 튀면 기준점만 새로 잡는다)
+- 정확도 100m 초과(대략적 위치)·시속 35km 초과 점프는 거리에서 버린다(3번 연속 튀면 기준점만 새로 잡는다)
+  · 정확도 100m 초과 좌표는 거리에는 더하지 않지만 **지도에는 현재 위치 + 정확도 반경으로 표시**한다
 - Haversine 거리 + 경과 시간 → 평균/현재(최근 60초) 페이스
 - `navigator.wakeLock.request('screen')` → 화면 꺼짐 방지(visibilitychange 때 재요청)
 - `position:fixed; inset:0` 오버레이 + `🔒` 잠금(2초 길게 눌러 해제)
+- Leaflet 미니 지도(OSM 타일, 부모 문서에 동적 로드): 현재 위치 마커 + 정확도 원 + 이동 경로
 - 달리는 중 새로고침돼도 살아남게 localStorage에 임시 저장(12시간)
 
 측정을 마치면 결과를 URL 쿼리(`lrn`, `lr0..lrN`, `lrc`, `lrs`)로 실어 앱을 다시 열고,
@@ -31,10 +33,11 @@ import streamlit.components.v1 as components
 
 from utils import db, logic
 
-LIVE_VERSION = "1"
+LIVE_VERSION = "2"
 
 # ---- 수집·저장 규칙(브라우저 JS와 같은 값 — 양쪽 테스트로 맞춘다) ----
-ACC_MAX_M = 50.0          # 정확도(미터)가 이보다 나쁜 점은 거리에서 뺀다
+ACC_GOOD_M = 30.0         # 이 안쪽이면 배지 '정밀'
+ACC_MAX_M = 100.0         # 정확도(미터)가 이보다 나쁜 점은 거리에서 뺀다(대략적 위치는 지도에만 표시)
 SPIKE_MAX_KMH = 35.0      # 이 속도보다 빠른 '점프'는 GPS 오류로 보고 버린다
 MIN_STEP_M = 2.0          # 2m 안쪽 움직임은 흔들림으로 보고 거리에 더하지 않는다
 SPIKE_RESET_AFTER = 3     # 튐이 3번 연속이면 터널·재접속으로 보고 기준점만 새로 잡는다
@@ -52,6 +55,14 @@ PARAM_COURSE = "lrc"
 PARAM_SHARE = "lrs"
 PARAM_CHUNK = 2500         # 쿼리 한 칸 최대 길이(프록시 URL 길이 한도 안쪽)
 DEFAULT_COURSE = "실시간 측정"
+
+# ---- 실시간 미니 지도(Leaflet) — 부모 문서에 동적으로 불러온다 ----
+LEAFLET_JS_URL = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.js"
+LEAFLET_CSS_URL = "https://cdn.jsdelivr.net/npm/leaflet@1.9.4/dist/leaflet.css"
+TILE_URL = "https://tile.openstreetmap.org/{z}/{x}/{y}.png"
+TILE_ATTR = "© OpenStreetMap 기여자"
+WEAK_BANNER_TEXT = ("현재 대략적 위치(±{acc}m)로 잡혀 거리 측정이 대기 중이에요. "
+                    "폰 설정에서 '정밀 위치'를 켜고 실외로 나가 주세요.")
 
 
 # =============================================================================
@@ -141,7 +152,7 @@ def check_point(prev: Optional[dict], cur: dict, *, acc_max: float = ACC_MAX_M,
 class LiveTracker:
     """좌표를 받아 거리·페이스를 쌓는 최소 상태기계(브라우저 JS와 1:1).
 
-    · 정확도 50m 초과 → 버림(dropped)
+    · 정확도 100m 초과 → 거리에서 버림(dropped)
     · 시속 35km 초과 점프 → 버림(spikes). 단 3번 연속이면 GPS가 끊겼다 돌아온 것으로 보고
       새 기준점만 잡는다(resets, 거리에는 더하지 않음)
     · 2m 안쪽 흔들림 → 버림
@@ -450,6 +461,7 @@ def notice_html() -> str:
     <li>시작하면 <b>화면 꺼짐 방지(Wake Lock)</b>가 자동으로 켜지고, <b>🔒 화면 잠금</b>을 누르면 주머니 속 오터치가 막혀요(해제는 2초 길게 누르기).</li>
     <li>주머니에 넣고 뛰거나 <b>장거리</b>를 달릴 땐 <b>워치·삼성헬스·스트라바로 뛴 뒤 GPX 파일을 올리는 쪽</b>이 더 정확해요 — 여기 <b>➕ 기록</b> 탭에서 바로 올릴 수 있어요.</li>
     <li>달리는 중 새로고침돼도 <b>진행 상황이 {DRAFT_TTL_SEC // 3600}시간 동안 임시 저장</b>돼 이어서 측정할 수 있어요.</li>
+    <li><b>±{int(ACC_MAX_M)}m보다 정확도가 나쁘면(실내·기지국 위치) 거리는 쌓지 않고 지도에 현재 위치만 보여 줘요.</b> 배지에 <b>'신호 약함'</b>이 뜨면 폰 설정에서 <b>'정밀 위치'</b>를 켜고 실외로 나가 주세요.</li>
   </ul>
 </div>
 """
@@ -506,12 +518,38 @@ _CSS = """
  border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.05);color:#B9C6CB;}
 #sj-live-root .sjlv-chip.ok{border-color:rgba(182,255,59,.45);color:#D9FFA6;background:rgba(182,255,59,.10);}
 #sj-live-root .sjlv-chip.warn{border-color:rgba(255,107,107,.45);color:#FFC7C7;background:rgba(255,107,107,.10);}
+#sj-live-root .sjlv-chip.mid{border-color:rgba(255,201,58,.5);color:#FFE9B0;background:rgba(255,201,58,.10);}
 #sj-live-root .sjlv-rec{display:flex;align-items:center;gap:6px;font-size:10.5px;font-weight:900;
  letter-spacing:.14em;color:#FF6B6B;}
 #sj-live-root .sjlv-recdot{width:8px;height:8px;border-radius:50%;background:#FF6B6B;animation:sjlvBlink 1.2s infinite;}
 @keyframes sjlvBlink{0%,100%{opacity:1;}50%{opacity:.25;}}
-#sj-live-root .sjlv-main{flex:1;min-height:0;display:flex;flex-direction:column;align-items:center;
- justify-content:center;gap:6px;padding:0 16px;text-align:center;}
+#sj-live-root .sjlv-runbody{flex:1;min-height:0;overflow-y:auto;display:flex;flex-direction:column;gap:8px;
+ padding:0 16px 8px;}
+#sj-live-root .sjlv-main{flex:0 0 auto;display:flex;flex-direction:column;align-items:center;
+ justify-content:center;gap:6px;padding:6px 0 0;margin-top:auto;text-align:center;}
+/* 실시간 미니 지도 — 페이스 카드 아래·잠금/종료 버튼 위 */
+#sj-live-root .sjlv-mapwrap{position:relative;flex:0 0 auto;height:220px;border-radius:16px;overflow:hidden;
+ border:1px solid rgba(255,255,255,.12);background:#0F1417;margin-bottom:auto;}
+#sj-live-root .sjlv-map{position:absolute;inset:0;background:#0F1417;}
+#sj-live-root .sjlv-map .leaflet-container{background:#0F1417;font-family:inherit;}
+#sj-live-root .sjlv-map .leaflet-tile-pane{filter:invert(1) hue-rotate(180deg) brightness(.95) contrast(.9);}
+#sj-live-root .sjlv-map .leaflet-control-attribution{background:rgba(8,11,13,.72);color:#8A99A0;font-size:9px;}
+#sj-live-root .sjlv-map .leaflet-control-attribution a{color:#9FB0B6;}
+#sj-live-root .sjlv-mapwait{position:absolute;inset:0;z-index:700;display:flex;align-items:center;
+ justify-content:center;text-align:center;padding:12px;background:#0F1417;color:#9FB0B6;font-size:12.5px;
+ font-weight:700;line-height:1.5;}
+#sj-live-root .sjlv-mapbanner{position:absolute;left:8px;right:8px;bottom:8px;z-index:750;display:none;
+ background:rgba(19,26,30,.95);border:1px solid rgba(255,159,71,.6);color:#FFE2B8;font-size:11.3px;
+ font-weight:700;line-height:1.45;padding:8px 10px;border-radius:12px;text-align:left;
+ box-shadow:0 6px 18px rgba(0,0,0,.45);pointer-events:none;}
+#sj-live-root .sjlv-meicon{background:transparent;border:0;}
+#sj-live-root .sjlv-me{position:relative;width:22px;height:22px;}
+#sj-live-root .sjlv-me i{position:absolute;inset:0;border-radius:50%;background:rgba(182,255,59,.28);
+ animation:sjlvPulse 1.6s ease-out infinite;}
+#sj-live-root .sjlv-me b{position:absolute;left:5px;top:5px;width:12px;height:12px;border-radius:50%;
+ background:#B6FF3B;border:2px solid #0A0D10;box-shadow:0 0 12px rgba(182,255,59,.9);}
+@keyframes sjlvPulse{0%{transform:scale(.65);opacity:.9;}100%{transform:scale(2);opacity:0;}}
+
 #sj-live-root .sjlv-km{font-weight:900;font-size:clamp(58px,20vw,104px);line-height:.92;
  letter-spacing:-.04em;color:#B6FF3B;text-shadow:0 0 34px rgba(182,255,59,.22);}
 #sj-live-root .sjlv-km i{font-style:normal;font-size:22px;font-weight:800;color:#7E8D93;margin-left:8px;}
@@ -524,7 +562,7 @@ _CSS = """
 #sj-live-root .sjlv-pacebox .v{font-size:19px;font-weight:900;margin-top:2px;font-variant-numeric:tabular-nums;}
 #sj-live-root .sjlv-note{font-size:11px;color:#7E8D93;margin-top:10px;line-height:1.45;}
 #sj-live-root .sjlv-actions{display:flex;flex-direction:column;gap:8px;padding:10px 16px calc(16px + env(safe-area-inset-bottom));}
-#sj-live-root .sjlv-screen.lock{background:#05080A;}
+#sj-live-root .sjlv-screen.lock{position:relative;z-index:800;background:#05080A;}
 #sj-live-root .sjlv-locktop{text-align:center;font-size:11.5px;font-weight:800;color:#38E1FF;
  padding:18px 16px 0;letter-spacing:.06em;}
 #sj-live-root .sjlv-lockmain{flex:1;display:flex;flex-direction:column;align-items:center;
@@ -570,6 +608,7 @@ _TPL = """
         <div class="sjlv-warn-li"><span class="sjlv-b"></span><span><b>화면이 꺼지거나 카톡·유튜브로 나가면 GPS가 멈춰요.</b> 그동안 거리는 기록되지 않아요.</span></div>
         <div class="sjlv-warn-li"><span class="sjlv-b"></span><span>시작하면 <b>화면 꺼짐 방지</b>가 자동으로 켜져요(브라우저가 지원할 때).</span></div>
         <div class="sjlv-warn-li"><span class="sjlv-b"></span><span>주머니 러닝·장거리는 <b>워치/삼성헬스/스트라바 GPX 업로드</b>가 더 정확해요.</span></div>
+        <div class="sjlv-warn-li"><span class="sjlv-b"></span><span>측정 중 아래 지도에서 내 위치와 이동 경로를 볼 수 있어요. <b>'신호 약함'</b>이 뜨면 거리는 쌓지 않고 지도에만 위치를 보여 줘요.</span></div>
       </div>
     </div>
     <div class="sjlv-draft" data-el="draft" style="display:none">
@@ -594,14 +633,21 @@ _TPL = """
     </div>
     <div class="sjlv-rec"><span class="sjlv-recdot"></span>REC</div>
   </div>
-  <div class="sjlv-main">
-    <div class="sjlv-km"><span data-el="km">0.00</span><i>km</i></div>
-    <div class="sjlv-time" data-el="time">00:00</div>
-    <div class="sjlv-paces">
-      <div class="sjlv-pacebox"><div class="l">평균 페이스</div><div class="v" data-el="pace">--'--"</div></div>
-      <div class="sjlv-pacebox"><div class="l">현재 페이스(60초)</div><div class="v" data-el="cur">--'--"</div></div>
+  <div class="sjlv-runbody">
+    <div class="sjlv-main">
+      <div class="sjlv-km"><span data-el="km">0.00</span><i>km</i></div>
+      <div class="sjlv-time" data-el="time">00:00</div>
+      <div class="sjlv-paces">
+        <div class="sjlv-pacebox"><div class="l">평균 페이스</div><div class="v" data-el="pace">--'--"</div></div>
+        <div class="sjlv-pacebox"><div class="l">현재 페이스(60초)</div><div class="v" data-el="cur">--'--"</div></div>
+      </div>
+      <div class="sjlv-note" data-el="note">화면을 벗어나면 GPS가 멈춰요 · 화면을 켜 두세요</div>
     </div>
-    <div class="sjlv-note" data-el="note">화면을 벗어나면 GPS가 멈춰요 · 화면을 켜 두세요</div>
+    <div class="sjlv-mapwrap">
+      <div class="sjlv-map" data-el="map" aria-label="실시간 위치 지도"></div>
+      <div class="sjlv-mapwait" data-el="mapwait">위치 잡는 중...</div>
+      <div class="sjlv-mapbanner" data-el="mapbanner"></div>
+    </div>
   </div>
   <div class="sjlv-actions">
     <button class="sjlv-btn lock" data-act="lock">🔒 화면 잠금 (오터치 방지)</button>
@@ -662,8 +708,10 @@ var state = {
   running: false, startedMs: 0, pausedMs: 0, frozenMs: null, pauseAt: 0,
   points: [], distanceM: 0, spikes: 0, dropped: 0, resets: 0, spikeStreak: 0,
   watchId: null, wake: null, timer: null, lastDraftAt: 0, lastAcc: null,
-  hiddenAt: 0, toastTimer: null, discardArmed: 0, holdTimer: null
+  hiddenAt: 0, toastTimer: null, discardArmed: 0, holdTimer: null,
+  screen: 'start', hasPos: false, lastPos: null, mapZoomed: false, mapMode: null
 };
+var map = null, mapOk = false, meMarker = null, accCircle = null, trackLine = null;
 
 function q(sel){ return root ? root.querySelector(sel) : null; }
 function qa(sel){ return root ? root.querySelectorAll(sel) : []; }
@@ -762,11 +810,114 @@ function loadDraft(){
   return d;
 }
 
+/* ---------- 실시간 미니 지도(Leaflet — 부모 문서에 동적 로드) ---------- */
+function setMapWait(text){
+  var w = el('mapwait');
+  if (!w) return;
+  if (text === null) { w.style.display = 'none'; return; }
+  w.textContent = text;
+  w.style.display = 'flex';
+}
+function mapFail(){
+  if (!mapOk) setMapWait('지도를 불러오지 못했어요 · 측정은 계속돼요');
+}
+function loadLeaflet(){
+  var head = D.head || D.documentElement;
+  if (!D.getElementById('sj-live-leaflet-css')) {
+    var link = D.createElement('link');
+    link.id = 'sj-live-leaflet-css'; link.rel = 'stylesheet'; link.href = CONF.leafletCss;
+    head.appendChild(link);
+  }
+  if (P.L && P.L.map) { onLeaflet(); return; }
+  var ex = D.getElementById('sj-live-leaflet-js');
+  if (ex) {
+    ex.addEventListener('load', function(){ onLeaflet(); });
+    ex.addEventListener('error', mapFail);
+    return;
+  }
+  var js = D.createElement('script');
+  js.id = 'sj-live-leaflet-js'; js.async = true; js.src = CONF.leafletJs;
+  js.onload = function(){ onLeaflet(); };
+  js.onerror = mapFail;
+  head.appendChild(js);
+}
+function onLeaflet(){
+  if (state.screen === 'run') initMap();
+}
+function initMap(){
+  if (map || !root) return;
+  if (!(P.L && P.L.map)) return;
+  var box = el('map');
+  if (!box) return;
+  try {
+    map = P.L.map(box, {zoomControl:false, dragging:false, touchZoom:false, scrollWheelZoom:false,
+      doubleClickZoom:false, boxZoom:false, keyboard:false, inertia:false, fadeAnimation:false,
+      zoomAnimation:false, attributionControl:true});
+    P.L.tileLayer(CONF.tileUrl, {maxZoom:19, attribution:CONF.tileAttr}).addTo(map);
+    map.setView([37.5665, 126.978], 15);
+    mapOk = true;
+    setMapWait(state.hasPos ? null : '위치 잡는 중...');
+    updateTrack();
+    if (state.hasPos && state.lastPos) drawPos(state.lastPos.la, state.lastPos.lo, state.lastPos.acc);
+  } catch (e) {
+    map = null; mapOk = false;
+    setMapWait('지도를 불러오지 못했어요 · 측정은 계속돼요');
+  }
+}
+function drawPos(lat, lon, acc){
+  if (!map || !mapOk || !(P.L && P.L.map)) return;
+  var L = P.L, ll = [lat, lon];
+  if (!meMarker) {
+    meMarker = L.marker(ll, {icon:L.divIcon({className:'sjlv-meicon',
+      html:'<div class="sjlv-me"><i></i><b></b></div>', iconSize:[22, 22], iconAnchor:[11, 11]}),
+      zIndexOffset:1000, interactive:false}).addTo(map);
+  } else meMarker.setLatLng(ll);
+  var a = (typeof acc === 'number' && isFinite(acc) && acc > 0) ? acc : null;
+  if (a !== null) {
+    if (!accCircle) {
+      accCircle = L.circle(ll, {radius:a, color:'#38E1FF', weight:1, fillColor:'#38E1FF',
+        fillOpacity:0.12, interactive:false}).addTo(map);
+    } else { accCircle.setLatLng(ll); accCircle.setRadius(a); }
+  }
+  var weak = (a !== null && a > CONF.accMax);
+  var mode = weak ? 'weak' : 'precise';
+  if (!state.mapZoomed || state.mapMode !== mode) {
+    // 정밀↔대략 모드가 바뀔 때만 줌을 바꾼다(정확도가 90↔110m로 떨려도 화면이 덜 흔들리게)
+    state.mapZoomed = true; state.mapMode = mode;
+    var wz = a > 1500 ? 12 : (a > 500 ? 13 : 14);
+    map.setView(ll, weak ? wz : 17);
+  } else {
+    map.panTo(ll, {animate:true, duration:0.25});
+  }
+}
+function updateMap(lat, lon, acc){
+  if (typeof lat !== 'number' || typeof lon !== 'number' || !isFinite(lat) || !isFinite(lon)) return;
+  if (lat < -90 || lat > 90 || lon < -180 || lon > 180) return;
+  state.hasPos = true;
+  state.lastPos = {la:lat, lo:lon, acc:acc};
+  if (mapOk) { setMapWait(null); drawPos(lat, lon, acc); }
+}
+function updateTrack(){
+  if (!map || !mapOk || !(P.L && P.L.map)) return;
+  var pts = [];
+  for (var i = 0; i < state.points.length; i++) pts.push([state.points[i].la, state.points[i].lo]);
+  if (!trackLine) {
+    trackLine = P.L.polyline(pts, {color:'#B6FF3B', weight:4, opacity:0.9, interactive:false}).addTo(map);
+  } else trackLine.setLatLngs(pts);
+}
+
 /* ---------- 화면 ---------- */
 function setScreen(name){
+  state.screen = name;
   qa('.sjlv-screen').forEach(function(s){
     s.classList.toggle('on', s.getAttribute('data-screen') === name);
   });
+  if (name === 'run') {
+    if (mapOk) setTimeout(function(){ try { map.invalidateSize(); } catch (e) {} }, 60);
+    else if (P.L && P.L.map) initMap();
+    else loadLeaflet();
+    updateTrack();
+  }
 }
 function toast(msg){
   var t = el('toast');
@@ -831,17 +982,40 @@ function releaseWake(){
 }
 
 /* ---------- GPS ---------- */
+function accuracyInfo(acc){
+  var a = Math.round(acc);
+  if (acc <= CONF.accGood) return {text:'🛰️ ±' + a + 'm · 정밀', kind:'ok', weak:false};
+  if (acc <= CONF.accMax) return {text:'🛰️ ±' + a + 'm · 보통', kind:'mid', weak:false};
+  return {text:'🛰️ ±' + a + 'm · 신호 약함', kind:'warn', weak:true};
+}
+function showWeakBanner(weak, acc){
+  var b = el('mapbanner');
+  if (!b) return;
+  if (!weak) { b.style.display = 'none'; b.textContent = ''; return; }
+  b.textContent = "현재 대략적 위치(±" + Math.round(acc) + "m)로 잡혀 거리 측정이 대기 중이에요. " +
+    "폰 설정에서 '정밀 위치'를 켜고 실외로 나가 주세요.";
+  b.style.display = 'block';
+}
 function onPos(pos){
   var c = pos.coords || {};
   var t = (Date.now() - state.startedMs - state.pausedMs) / 1000;
-  var acc = (typeof c.accuracy === 'number') ? c.accuracy : null;
+  var acc = (typeof c.accuracy === 'number' && isFinite(c.accuracy)) ? c.accuracy : null;
   state.lastAcc = acc;
+  // 거리 누적과 상관없이 지도에는 항상 지금 잡힌 위치(대략적 위치 포함)를 보여 준다
+  updateMap(c.latitude, c.longitude, acc);
   var r = addPoint(c.latitude, c.longitude, t, acc);
+  if (r.ok) updateTrack();
   if (acc !== null && acc !== undefined) {
-    var label = '🛰️ ±' + Math.round(acc) + 'm';
+    var info = accuracyInfo(acc);
+    var label = info.text;
     if (r.reason === 'spike') label += ' · 튐 무시';
-    else if (r.reason === 'accuracy') label += ' · 신호 약함';
-    setGpsChip(label, r.ok ? 'ok' : 'warn');
+    var kind = info.kind;
+    if (!r.ok && (info.weak || r.reason === 'spike' || r.reason === 'accuracy')) kind = 'warn';
+    setGpsChip(label, kind);
+    showWeakBanner(info.weak, acc);
+  } else {
+    setGpsChip('🛰️ 위치 확인 중', '');
+    showWeakBanner(false);
   }
   paint();
 }
@@ -884,6 +1058,9 @@ function begin(resume){
     state.startedMs = Date.now();
     state.points = []; state.distanceM = 0; state.spikes = 0; state.dropped = 0;
     state.spikeStreak = 0; state.pausedMs = 0;
+    state.mapZoomed = false; state.mapMode = null; state.hasPos = false; state.lastPos = null;
+    showWeakBanner(false);
+    if (mapOk) setMapWait('위치 잡는 중...');
   }
   state.frozenMs = null;
   state.running = true;
@@ -1103,6 +1280,7 @@ function buildRoot(){
     hold.addEventListener('contextmenu', function(e){ e.preventDefault(); });
   }
   D.addEventListener('visibilitychange', onVis);
+  loadLeaflet();
 }
 function hide(){
   if (root) root.style.display = 'none';
@@ -1124,6 +1302,8 @@ function destroy(){
   if (state.timer) { clearInterval(state.timer); state.timer = null; }
   holdStop();
   D.removeEventListener('visibilitychange', onVis);
+  if (map) { try { map.remove(); } catch (e) {} }
+  map = null; mapOk = false; meMarker = null; accCircle = null; trackLine = null;
   forceClose();
   if (styleEl && styleEl.parentNode) styleEl.parentNode.removeChild(styleEl);
   styleEl = null;
@@ -1171,7 +1351,12 @@ def panel_html(user: dict, nonce: int) -> str:
         "css": _CSS,
         "draftKey": draft_key(user),
         "draftTtl": DRAFT_TTL_SEC,
+        "accGood": ACC_GOOD_M,
         "accMax": ACC_MAX_M,
+        "leafletCss": LEAFLET_CSS_URL,
+        "leafletJs": LEAFLET_JS_URL,
+        "tileUrl": TILE_URL,
+        "tileAttr": TILE_ATTR,
         "spikeMax": SPIKE_MAX_KMH,
         "minStep": MIN_STEP_M,
         "resetAfter": SPIKE_RESET_AFTER,

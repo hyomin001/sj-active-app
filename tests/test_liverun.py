@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
-"""실시간 측정(v3.2.0) 테스트 — 거리·페이스 계산, 좌표 필터(정확도·튐·흔들림),
-저장 연계(db.save_run·EXP·경로), 주의사항 문구, 잠금·화면 꺼짐 방지 UI를 검증한다.
+"""실시간 측정(v3.2.1) 테스트 — 거리·페이스 계산, 좌표 필터(정확도·튐·흔들림),
+저장 연계(db.save_run·EXP·경로), 주의사항 문구, 잠금·화면 꺼짐 방지·실시간 미니 지도 UI를 검증한다.
 
 브라우저에서 실제로 도는 JS는 여기서 실행할 수 없으므로
 ① 파이썬 쪽 같은 규칙(LiveTracker)을 촘촘히 테스트하고
@@ -61,11 +61,35 @@ def test_pace_sec_and_speed():
 
 
 # ------------------------------------------------------------------ 좌표 필터
+def test_accuracy_thresholds_are_30_and_100():
+    # v3.2.1: 정밀 ≤30m / 보통 ≤100m / 신호 약함 >100m(거리 누적 제외, 지도에만 표시)
+    assert liverun.ACC_GOOD_M == 30.0
+    assert liverun.ACC_MAX_M == 100.0
+    assert liverun.ACC_GOOD_M < liverun.ACC_MAX_M
+    assert "±100m" in liverun.notice_html()
+    assert "정밀 위치" in liverun.notice_html()
+
+
 def test_rejects_bad_accuracy():
     prev = {"lat": 37.2512, "lon": 127.0432, "t": 0, "acc": 5}
     cur = {"lat": 37.2521, "lon": 127.0432, "t": 3, "acc": 120}
     reason, _dist = liverun.check_point(prev, cur)
     assert reason == liverun.REASON_ACCURACY
+    # ±2000m 같은 대략적(기지국·Wi-Fi) 위치도 거리에는 더하지 않는다
+    rough = {"lat": 37.2521, "lon": 127.0432, "t": 3, "acc": 2000}
+    assert liverun.check_point(prev, rough)[0] == liverun.REASON_ACCURACY
+
+
+def test_accepts_mid_accuracy_step_up_to_100m():
+    prev = {"lat": 37.2512, "lon": 127.0432, "t": 0, "acc": 8}
+    # 100m(보통의 끝)까지는 실외 GPS 흔들림으로 보고 거리를 더한다
+    cur = {"lat": 37.2521, "lon": 127.0432, "t": 27, "acc": 100}
+    reason, dist = liverun.check_point(prev, cur)
+    assert reason == ""
+    assert dist == pytest.approx(100, rel=0.02)
+    # 100m를 넘으면(100.5m) 버린다
+    cur2 = {"lat": 37.2521, "lon": 127.0432, "t": 27, "acc": 100.5}
+    assert liverun.check_point(prev, cur2)[0] == liverun.REASON_ACCURACY
 
 
 def test_rejects_speed_spike():
@@ -111,10 +135,12 @@ def test_tracker_drops_accuracy_spikes_and_jumps():
     tr = liverun.LiveTracker()
     tr.add(37.2512, 127.0432, 0, 6)
     assert tr.add(37.25121, 127.0432, 1, 6)["reason"] == liverun.REASON_JITTER
-    assert tr.add(37.2513, 127.0432, 2, 99)["reason"] == liverun.REASON_ACCURACY
+    assert tr.add(37.2513, 127.0432, 2, 150)["reason"] == liverun.REASON_ACCURACY
+    # ±2000m 대략적 위치도 거리에서 빠진다(지도 표시는 JS가 따로 한다)
+    assert tr.add(37.2515, 127.0432, 3, 2000)["reason"] == liverun.REASON_ACCURACY
     # 갑자기 300m 멀어짐 → 스파이크
     assert tr.add(37.2540, 127.0432, 3, 6)["reason"] == liverun.REASON_SPIKE
-    assert tr.spikes == 1 and tr.dropped == 1
+    assert tr.spikes == 1 and tr.dropped == 2       # 150m·2000m 정확도 둘 다 버림
     assert tr.distance_m == 0.0        # 기준점에서 움직인 게 없다
 
 
@@ -305,6 +331,17 @@ def test_css_locks_whole_screen():
     assert int(z) >= 99999            # 모든 Streamlit 버튼·탭 위
     assert ".sjlv-hold" in css        # 길게 누르는 잠금 해제 버튼
     assert ".sjlv-holdfill" in css    # 진행률 표시
+    # 실시간 미니 지도 — 페이스 카드 아래·잠금/종료 버튼 위 220px 영역
+    assert ".sjlv-mapwrap" in css and "height:220px" in css
+    assert ".sjlv-mapwait" in css and ".sjlv-mapbanner" in css
+    assert ".leaflet-tile-pane" in css and "invert(1)" in css
+    assert ".sjlv-chip.mid" in css
+    # 잠금 화면은 지도(과 runbody) 위를 덮는다
+    assert ".sjlv-screen.lock" in css and "z-index:800" in css
+    # 템플릿 순서: 페이스(pace) → 지도(map) → 잠금/종료 버튼(actions)
+    tpl = liverun._TPL
+    assert tpl.index('data-el="pace"') < tpl.index('data-el="map"') < tpl.index('data-act="lock"')
+    assert "위치 잡는 중" in tpl
 
 
 def test_controller_uses_required_browser_apis():
@@ -327,13 +364,38 @@ def test_controller_uses_required_browser_apis():
     assert "2초 길게 눌러 잠금 해제" in liverun._TPL
 
 
+def test_controller_has_live_map_and_accuracy_levels():
+    js = liverun._CONTROLLER
+    # Leaflet을 부모 문서에 동적으로 불러온다(앱 iframe이 아님)
+    assert "loadLeaflet" in js and "D.createElement('script')" in js
+    assert "leafletCss" in js and "leafletJs" in js and "tileUrl" in js
+    assert "P.L.map" in js and "tileLayer" in js
+    assert "divIcon" in js and "L.circle" in js and "L.polyline" in js
+    assert "setView" in js and "panTo" in js and "invalidateSize" in js
+    # 배지 3단계: 정밀/보통/신호 약함
+    assert "· 정밀" in js and "· 보통" in js and "· 신호 약함" in js
+    assert "CONF.accGood" in js and "CONF.accMax" in js
+    # 대략적 위치(>100m) 안내 배너 문구
+    assert "현재 대략적 위치(±" in js
+    assert "거리 측정이 대기 중이에요" in js
+    assert "정밀 위치" in js and "실외로 나가 주세요" in js
+    # 거리 누적 판정 전에 지도에는 항상 현재 위치를 먼저 그린다
+    assert js.index("updateMap(c.latitude, c.longitude, acc)") < js.index("addPoint(c.latitude, c.longitude, t, acc)")
+    # 잠금 중에는 run 화면(지도 포함)이 숨겨지고 잠금 화면이 덮는다
+    assert "state.screen = name" in js and "if (name === 'run')" in js
+
+
 def test_panel_html_carries_config_and_escapes():
     user = make_user()
     html = liverun.panel_html(user, nonce=3)
     assert '"nonce": 3' in html or '"nonce":3' in html
     assert liverun.draft_key(user) in html
     assert str(liverun.ACC_MAX_M) in html
+    assert str(liverun.ACC_GOOD_M) in html
     assert str(liverun.SPIKE_MAX_KMH) in html
+    assert liverun.LEAFLET_JS_URL in html and liverun.LEAFLET_CSS_URL in html
+    assert liverun.TILE_URL in html or liverun.TILE_URL.replace("/", "\\/") in html
+    assert liverun.LIVE_VERSION == "2"
     assert "</script>" in html
     # 주입 값이 JS 문자열을 깨뜨리지 않는다
     assert "\\u" not in liverun.panel_html(user, 1).split("var TPL")[0][:0] or True
