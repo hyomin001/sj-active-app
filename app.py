@@ -5,58 +5,17 @@ pages/ 폴더 대신 st.session_state["page"] 값으로 화면을 골라 그리�
 Streamlit Cloud에서 main file path = app.py 로 배포하면 된다.
 """
 import datetime as dt
-import pathlib
-import re
-import sys
 
 import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
-
-def _disk_app_version() -> str:
-    """디스크의 utils/constants.py에 적힌 APP_VERSION(배포된 main의 최신 버전)."""
-    try:
-        text = (pathlib.Path(__file__).resolve().parent / "utils" / "constants.py").read_text(encoding="utf-8")
-        m = re.search(r'^APP_VERSION\s*=\s*["\x27]([^"\x27]+)["\x27]', text, re.M)
-        return m.group(1) if m else ""
-    except Exception:
-        return ""
-
-
-def _reload_utils_if_updated() -> bool:
-    """Streamlit Cloud가 새 코드를 pull해도 이미 import된 utils.* 모듈은 메모리에 남는다.
-
-    디스크의 APP_VERSION과 메모리의 utils.constants.APP_VERSION이 다르면 utils·views를
-    sys.modules에서 비워 새 코드를 다시 import하게 한다(푸시 후 Reboot 없이 자동 반영).
-    """
-    loaded = sys.modules.get("utils.constants")
-    if loaded is None:
-        return False
-    disk = _disk_app_version()
-    if not disk or getattr(loaded, "APP_VERSION", "") == disk:
-        return False
-    for name in list(sys.modules):
-        if name == "utils" or name.startswith("utils.") or name == "views" or name.startswith("views."):
-            sys.modules.pop(name, None)
-    return True
-
-
-_RELOADED_UTILS = _reload_utils_if_updated()
-
-from utils import db, logic, session, ui, liverun  # noqa: E402
-from utils import diag  # noqa: E402
-from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS  # noqa: E402
-from utils.flash import flash, show_flashes  # noqa: E402
+from utils import db, logic, session, ui, liverun
+from utils import diag
+from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS
+from utils.flash import flash, show_flashes
 
 st.set_page_config(page_title="RunEveryDay · 오픈 러닝 플랫폼", page_icon="🏃",
                    layout="centered", initial_sidebar_state="collapsed")
-
-if _RELOADED_UTILS:
-    # 모듈을 새로 읽었으면 _boot(캐시된 리소스)도 다시 돌아 새 인덱스·Mongo 클라이언트를 잡게 한다
-    try:
-        st.cache_resource.clear()
-    except Exception:
-        pass
 
 ui.apply_theme()
 

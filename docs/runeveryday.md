@@ -231,7 +231,7 @@ python3 -m pytest -q
 
 2026-12-18에 확인한 사실: `main`에 푸시하면 Cloud 로그에 `Pulling code changes… 🔄 Updated app!`가 찍히지만, **`utils/*.py`처럼 이미 import된 모듈은 그대로 메모리에 남아** 푸터 버전·실시간 측정 코드가 옛 버전으로 계속 돌았다(푸시 두 번 + 20분 대기 후에도 `v3.2.2`). Manage app → **Reboot app** 후에야 `v3.2.3`으로 바뀌었다. 실시간 측정처럼 `utils/` 안에서 동작이 바뀌는 수정은 **푸시 → Reboot → 푸터 버전 확인** 순서로 배포해야 한다.
 
-v3.2.4의 `app.py`에는 **자동 모듈 재적재**를 넣었다: 앱이 실행될 때 디스크 `utils/constants.py`의 `APP_VERSION`과 메모리의 `utils.constants.APP_VERSION`이 다르면 `utils.*`·`views.*`를 `sys.modules`에서 비워 새 코드를 다시 import한다(`_reload_utils_if_updated`, 차이가 있을 때만 `st.cache_resource.clear()`). 그래서 main 푸시만으로도 (Cloud가 새 `app.py`를 pull한 뒤 첫 요청에서) Reboot 없이 새 버전으로 바뀐다. 다만 Reboot이 가장 확실한 수단이다.
+v3.2.4 배포 때(2026-12-18 11:20~11:37 KST): main에 푸시(빈 커밋 재푸시 포함)만으로는 15분 넘게 계속 v3.2.3이 서빙됐다. 마지막에 `requirements.txt` 끝에 주석 한 줄(`# 2026-12-18 v3.2.4 반영`)을 추가해 푸시해 의존성 변경을 만들자 Cloud가 앱을 다시 빒드·기동했고(푸터가 잠시 빈 화면 → v3.2.4), 1분 안에 새 버전이 반영됐다. 즉 브라우저 자동화로 Reboot 버튼을 누를 수 없는 상황에서는 **`requirements.txt` 변경 푸시로 재빌드를 유도하는 것이 대안**이 된다(단, Cloud가 그 푸시를 pull해야 하므로 지연될 수 있음). 남은 의무: 다음에 Reboot 가능한 세션이 생기면 푸터 `v3.2.4`·Reboot 필요 여부를 확인한다.
 
 ## 6. 배포 확인 체크리스트
 
