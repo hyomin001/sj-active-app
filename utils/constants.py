@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+# 2026-12-18: RunEveryDay v3.2.4 — 실내 · 러닝머신(트레드밀) 기록 옵션
+#   · 기록 등록 화면에 러닝 유형 선택(🏃 야외 러닝 / 🏠 실내 · 러닝머신)
+#   · 실내는 GPS·GPX 없이 거리·시간·날짜·메모(+선택 계기판 사진)로 저장, run_type 필드 추가
+#   · 기존 기록(run_type 없음)은 모두 야외(outdoor)로 하위 호환
 # 2026-12-17: RunEveryDay v3.2.2 — 정밀 위치(정확한 위치) 켜는 방법 안내
 #   · 러닝 탭 주의사항 카드에 접었다 펴는 '📍 정밀 위치 켜는 방법 (안드로이드 · 아이폰)' 토글
 #   · 측정 중 '신호 약함(±100m 초과)' 배너에 '❓ 켜는 법' 버튼 → 갤럭시/아이폰 설정 경로 3줄 펼침
@@ -29,7 +33,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.2.3"
+APP_VERSION = "3.2.4"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"
@@ -635,6 +639,75 @@ CHALLENGE_MAX_PARTICIPANTS = 200
 # 코스 지도·코스 공유에서 지역 필터/선택에 쓰는 값(전국 시·도).
 # 기존 코스에 '수원'·'동탄'처럼 시 이름이 남아 있어도 province_matches()가 '경기'로 묶어 준다.
 COURSE_AREAS = list(PROVINCES)
+
+# ================= 러닝 유형 (v3.2.4 — 실내 · 러닝머신) =================
+# 기록 문서의 run_type 필드에 저장한다. v3.2.3 이하 기존 기록은 이 필드가 없고,
+# normalize_run_type()이 모두 '야외(outdoor)'로 취급하므로 하위 호환이 유지된다.
+RUN_TYPE_OUTDOOR = "outdoor"
+RUN_TYPE_TREADMILL = "treadmill"
+RUN_TYPES = [
+    {"key": RUN_TYPE_OUTDOOR, "label": "야외 러닝", "emoji": "🏃"},
+    {"key": RUN_TYPE_TREADMILL, "label": "실내 · 러닝머신", "emoji": "🏠"},
+]
+RUN_TYPE_BY_KEY = {t["key"]: t for t in RUN_TYPES}
+RUN_TYPE_KEYS = [t["key"] for t in RUN_TYPES]
+RUN_TYPE_OPTIONS = [f'{t["emoji"]} {t["label"]}' for t in RUN_TYPES]
+TREADMILL_BADGE = "🏠 실내 · 러닝머신"
+
+
+def _compact_run_type(value) -> str:
+    return str(value or "").strip().lower().replace(" ", "").replace("·", "").replace("_", "")
+
+
+def normalize_run_type(value) -> str:
+    """러닝 유형을 'outdoor' / 'treadmill'로 정규화한다.
+
+    - 값이 없거나 모르는 값(기존 기록의 run_type 미지정 포함)은 모두 '야외(outdoor)'
+    - 기록 문서 dict를 그대로 넘겨도 된다({"run_type": ...} 또는 {"key": ...})
+    """
+    if isinstance(value, dict):
+        value = value.get("run_type", value.get("key"))
+    key = _compact_run_type(value)
+    if key in {
+        "treadmill", "indoor", "indoorrun", "러닝머신", "실내", "실내러닝", "실내러닝머신",
+        "실내러닝머신기록", "러닝머신기록", "트레드밀",
+    } or any(tok in key for tok in ("treadmill", "러닝머신", "트레드밀")):
+        return RUN_TYPE_TREADMILL
+    return RUN_TYPE_OUTDOOR
+
+
+def run_type_of(run) -> str:
+    """기록 문서의 러닝 유형 — run_type이 없는 기존 기록은 야외(outdoor)."""
+    if isinstance(run, dict):
+        return normalize_run_type(run.get("run_type"))
+    return normalize_run_type(run)
+
+
+def is_treadmill(run) -> bool:
+    """실내 · 러닝머신 기록인지."""
+    return run_type_of(run) == RUN_TYPE_TREADMILL
+
+
+def run_type_label(value) -> str:
+    """화면 표시용 러닝 유형 라벨 — '🏃 야외 러닝' / '🏠 실내 · 러닝머신'."""
+    key = run_type_of(value) if isinstance(value, dict) else normalize_run_type(value)
+    t = RUN_TYPE_BY_KEY[key]
+    return f'{t["emoji"]} {t["label"]}'
+
+
+def run_type_from_option(option) -> str:
+    """화면 선택 라벨('🏠 실내 · 러닝머신') 또는 키를 run_type 키로 바꾼다."""
+    text = str(option or "").strip()
+    for t in RUN_TYPES:
+        if text in (t["key"], f'{t["emoji"]} {t["label"]}', t["label"]):
+            return t["key"]
+    return normalize_run_type(text)
+
+
+def run_type_badge(run) -> str:
+    """카드 배지 문구 — 실내 러닝머신이면 '🏠 실내 · 러닝머신', 야외면 빈 문자열."""
+    return TREADMILL_BADGE if is_treadmill(run) else ""
+
 
 # 러닝 피드 응원 이모지
 CHEER_EMOJIS = ["🔥", "👍", "👏", "💪"]

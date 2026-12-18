@@ -19,6 +19,7 @@ import threading
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from utils import logic
+from utils.constants import is_treadmill
 
 _DIR = os.path.dirname(os.path.abspath(__file__))
 _FONT_DIR = os.path.join(os.path.dirname(_DIR), "assets", "fonts")
@@ -445,13 +446,21 @@ def generate_story_card(run: dict, user: dict, level_info: dict, month_km: float
     draw.text((712, 704), "min / km", font=_font(_BOLD, 26), fill=muted)
     _hero_icon(draw, theme["graphic"], 892, 344, 72, accent, accent2)
 
-    # 히어로 하단: 코스
+    # 히어로 하단: 코스 (+ 실내 · 러닝머신 배지)
     draw.line((96, 790, 984, 790), fill=tuple(theme["border"]) + (200,), width=2)
+    indoor = is_treadmill(run)
     course = (run.get("course") or "자유 코스").strip()
-    f_course = _fit(draw, course, _BOLD, 700, 38, 24)
+    f_course = _fit(draw, course, _BOLD, 560 if indoor else 700, 38, 24)
     draw.ellipse((98, 816, 118, 836), outline=accent, width=4)
     draw.ellipse((103, 821, 113, 831), fill=accent)
     draw.text((140, 804), course, font=f_course, fill=ink)
+    if indoor:
+        indoor_txt = "실내 · 러닝머신"
+        f_indoor = _font(_BOLD, 24)
+        iw = _text_w(draw, indoor_txt, f_indoor) + 44
+        _rounded(draw, (W - 72 - iw, 800, W - 72, 848), 24, fill=tuple(accent) + (30,),
+                 outline=tuple(accent) + (170,))
+        draw.text((W - 72 - iw + 22, 809), indoor_txt, font=f_indoor, fill=accent2)
 
     # ---- 스탯 2x2 ----
     calories = estimate_calories(run.get("distance_km"))

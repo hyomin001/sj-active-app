@@ -1,4 +1,4 @@
-# RunEveryDay v3.2.2 — 기능 지도 · 배포 · 검증
+# RunEveryDay v3.2.4 — 기능 지도 · 배포 · 검증
 
 > `hyomin001/sj-active-app` · 배포 `https://sj-active.streamlit.app` · DB `sj_active` (MongoDB Atlas)
 > 2026-12-15: 삼지전자 전용 `SJ Active` → 누구나 쓰는 오픈 러닝 플랫폼 **RunEveryDay**로 전면 업그레이드
@@ -15,6 +15,10 @@
 
 v3.0.0에서 **추가된 컬렉션만** 있다: `courses`(코스 공유), `challenges`(오픈 레이스), `run_cheers`(응원), `run_comments`(피드 댓글).
 `runs` 문서에 `route_points`·`elevation_gain`·`public`·`area`·`source`·`gpx_name` 필드가 **선택적으로** 추가된다(기존 기록은 필드가 없어도 그대로 동작).
+
+v3.2.4에서 **추가된 컬렉션**: `run_photos`(실내 · 러닝머신 계기판 인증 사진, `run_id`당 1장).
+`runs` 문서에는 `run_type`(`'outdoor'` | `'treadmill'`)·`has_proof_photo`가 **선택적으로** 추가된다.
+`run_type`이 없는 v3.2.3 이하 기존 기록은 모두 야외(outdoor)로 취급한다.
 
 ## 2. 새 화면
 
@@ -199,11 +203,43 @@ python3 -m pytest -q
 - 로컬(안전망): 문서 이동을 취소시킨 상태 → 8초 뒤 "연결이 평소보다 느려요", 15초 뒤 "저장 화면으로 넘어가지 못했어요" + `🔁 다시 시도`·`📥 GPX 파일로 내려받기`(GPX 1.1, trkpt 11개) 정상.
 - 실서비스(admin, 2026-12-18 06:34 KST): v3.2.3 배포·Reboot 후 실측 0.20km·00:34 → `저장하기` → **앱 문서가 0.2초 만에 `lrn=` 쿼리로 다시 열리고 9.2초 만에** `0.2km 기록 완료! +27 EXP · 실시간 측정 기록으로 저장했어요` + AI 코치 피드백 + `내가 달린 경로` 지도 표시. 저장 전 localStorage 임시 기록이 있었고 **서버 저장 뒤에만** 지워졌다. 콘솔 오류 0. 테스트 기록은 러닝 카드 탭 `내 기록 목록`에서 삭제하고 로그아웃까지 확인(남은 테스트 데이터 없음).
 
+## 5-6. v3.2.4 변경 (2026-12-18) — 실내 · 러닝머신(트레드밀) 기록 옵션
+
+실내 러닝머신에서 뛴 기록도 앱에 남길 수 있게, 기록 등록 화면에 **러닝 유형**을 추가했다.
+기존 기록(`run_type` 필드 없음)은 모두 **야외(outdoor)** 로 그대로 동작한다.
+
+| 영역 | 내용 | 파일 |
+| --- | --- | --- |
+| 러닝 유형 상수 | `RUN_TYPE_OUTDOOR='outdoor'` / `RUN_TYPE_TREADMILL='treadmill'`, `RUN_TYPES`·`RUN_TYPE_OPTIONS`(`🏃 야외 러닝`, `🏠 실내 · 러닝머신`), `TREADMILL_BADGE`, `normalize_run_type`/`run_type_of`/`is_treadmill`/`run_type_label`/`run_type_from_option`/`run_type_badge`. 값이 없거나 모르는 값은 모두 야외로 정규화(하위 호환) | `utils/constants.py` |
+| 기록 등록 화면 | `러닝 기록` 맨 위에 **러닝 유형** 라디오(`record_run_type`). `🏠 실내 · 러닝머신`을 고르면 GPX 업로더와 `🌍 지도에 경로 공개`가 사라지고 안내 카드(`GPS·GPX 불필요`)·선택적 **계기판 인증 사진** 업로더·`장소 · 러닝머신 이름 (선택)` 입력으로 바뀐다. 저장 버튼은 `🏠 러닝머신 기록 저장`. 사진은 JPG/PNG/WEBP 미리보기 후 저장 시 1080px·JPEG로 압축 | `views/runs.py` `_record_form`, `utils/ui.py` `indoor_guidance_card` |
+| 저장(DB) | `save_run(..., run_type=)` — 실내는 `route_points`·`elevation_gain`·`gpx_name`을 저장하지 않고 `public=False`, `source='manual'`, `run_type='treadmill'`. 페이스 계산·EXP/포인트·뱃지·AI 코치 피드는 야외와 **동일하게** 적용된다. 중복 저장 검사는 같은 러닝 유형끼리 비교(같은 날 같은 거리·시간이라도 야외와 실내는 따로 허용) | `utils/db.py` `save_run`, `_run_type_match_query` |
+| 계기판 인증 사진 | `add_run_photo(run_id, user, raw)` — 소유자만 첨부, `run_photos` 컬렉션에 `run_id`당 1장(교체 가능), `runs.has_proof_photo=True`. `run_photo_bytes(run_id)`로 조회(1시간 캐시). 기록 삭제·회원 탈퇴 시 함께 정리 | `utils/db.py`, `init_indexes` |
+| 피드·내 기록 카드 | 피드 카드(`ui.run_feed_card`)에 `🏠 실내 · 러닝머신`(gold 칩)·`📷 계기판 인증`(있을 때) 배지. 실내 기록은 `🗺️ 경로`·`🏃 이 코스 도전` 대신 `📷 인증 사진` 토글로 사진을 펼쳐 본다. 저장 직후엔 지도 대신 실내 배너(`ui.indoor_run_banner`)와 인증 사진을 보여 준다. 내 기록 목록에도 같은 배지와 `📷 계기판 인증 사진 보기` 버튼, 러닝 카드 선택 라벨엔 `· 🏠 실내` | `utils/ui.py`, `views/runs.py` `_feed_tab`, `_last_run_feedback` |
+| 내 기록 수정 | 수정 폼에 **러닝 유형** 라디오 추가. 실내로 바꾸면 `public=False`로 하고 `route_points`·`elevation_gain`·`gpx_name`을 지운다(다시 야외로 되돌릴 수 있음) | `utils/db.py` `_run_edit_core`, `views/runs.py` `_run_edit_form` |
+| 러닝 카드 이미지 | `generate_story_card` — 실내 기록이면 코스 줄 오른쪽에 `실내 · 러닝머신` 칩(내장 폰트에 이모지는 없어 글자만) | `utils/card.py` |
+| 랭킹·통계·지도 | 실내 기록도 `runs` 컬렉션에 저장되므로 누적 거리·횟수·이번 달·히트맵·랭킹·뱃지·미션에 그대로 집계된다. 경로가 없어 `runs_with_route`(코스 지도의 GPX 기록)에는 나오지 않는다 | 기존 집계 그대로 |
+| 테스트 | `tests/test_treadmill.py` 12개 — 유형 정규화·기존 기록 하위 호환, 실내 저장 시 경로/고도/공개 무시와 EXP 동일 지급, 통계·랭킹·피드 포함과 지도 목록 제외, 유형별 중복 검사·레거시 문서, 톡방 공유 문구, 계기판 사진 첨부·교체·소유자 검증·삭제 정리, 수정으로 유형 전환, 피드 카드/안내 HTML/러닝 카드, AppTest로 야외↔실내 폼 전환·입력·저장·배지·사진 토글 | `tests/` |
+
+```
+python3 -m pytest -q
+416 passed
+```
+
+실브라우저(Playwright 390×900, 로컬 mongomock)로 야외 기본 폼(GPX·지도 공개) → `🏠 실내 · 러닝머신` 선택 → 안내 카드·GPX/지도 공개 숨김·계기판 사진 업로드 미리보기 → 5.2km·30:00·`헬스장 러닝머신`·메모 저장 → `러닝머신 5.2km 기록 완료` + AI 코치 피드백 + 실내 배너·인증 사진 → 피드 카드 `🏠 실내 · 러닝머신`·`📷 계기판 인증`·`📷 인증 사진` 토글 → 내 기록 목록 배지까지 확인했다.
+
 ### ⚠️ 배포 시 반드시 Reboot
 
 2026-12-18에 확인한 사실: `main`에 푸시하면 Cloud 로그에 `Pulling code changes… 🔄 Updated app!`가 찍히지만, **`utils/*.py`처럼 이미 import된 모듈은 그대로 메모리에 남아** 푸터 버전·실시간 측정 코드가 옛 버전으로 계속 돌았다(푸시 두 번 + 20분 대기 후에도 `v3.2.2`). Manage app → **Reboot app** 후에야 `v3.2.3`으로 바뀌었다. 실시간 측정처럼 `utils/` 안에서 동작이 바뀌는 수정은 **푸시 → Reboot → 푸터 버전 확인** 순서로 배포해야 한다.
 
 ## 6. 배포 확인 체크리스트
+
+### v3.2.4 추가 확인 (2026-12-18)
+
+1. 러닝 → `➕ 기록` 맨 위에 `러닝 유형` 라디오(`🏃 야외 러닝` / `🏠 실내 · 러닝머신`)가 보인다
+2. `🏠 실내 · 러닝머신`을 고르면 GPX 업로더·`🌍 지도에 경로 공개`가 사라지고 `GPS·GPX 불필요` 안내 카드·`계기판 인증 사진 (선택)` 업로더가 뜬다
+3. 거리·시간·장소·메모(±사진)로 저장하면 `🏠 러닝머신 …km 기록 완료` 플래시 + 실내 배너(+사진) + AI 코치 피드백이 뜬다
+4. `⚡ 피드` 카드와 `🃏 러닝 카드 → 내 기록 목록`에 `🏠 실내 · 러닝머신` 배지가 보이고, 피드의 `📷 인증 사진` 버튼으로 사진을 펼칠 수 있다
+5. 하단 푸터 `v3.2.4`
 
 ### v3.2.3 추가 확인 (2026-12-18)
 

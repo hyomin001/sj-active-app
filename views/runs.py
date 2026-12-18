@@ -5,7 +5,17 @@ import datetime as dt
 import streamlit as st
 
 from utils import card, coach, db, gpx, liverun, logic, mapview, ui
-from utils.constants import CHEER_EMOJIS, COURSES
+from utils.constants import (
+    CHEER_EMOJIS,
+    COURSES,
+    RUN_TYPE_OPTIONS,
+    RUN_TYPE_TREADMILL,
+    TREADMILL_BADGE,
+    is_treadmill,
+    run_type_from_option,
+    run_type_label,
+    run_type_of,
+)
 from utils.flash import flash
 
 
@@ -99,7 +109,13 @@ def _run_edit_form(user: dict, run: dict, key_prefix: str) -> bool:
         run_date = min(logic.parse_date(run.get("date")), today)
     except Exception:
         run_date = today
+    cur_type = run_type_of(run)
+    cur_type_label = run_type_label(cur_type)
+    type_index = RUN_TYPE_OPTIONS.index(cur_type_label) if cur_type_label in RUN_TYPE_OPTIONS else 0
     with st.form(f"{key_prefix}_edit_form_{rid}"):
+        type_pick = st.radio("러닝 유형", RUN_TYPE_OPTIONS, index=type_index, horizontal=True,
+                             key=f"{key_prefix}_rtype_{rid}",
+                             help="실내 · 러닝머신으로 바꾸면 지도 경로·공개 설정은 지워져요.")
         d1, d2 = st.columns(2)
         new_date = d1.date_input("날짜", value=run_date, max_value=today, format="YYYY-MM-DD",
                                  key=f"{key_prefix}_date_{rid}")
@@ -129,12 +145,13 @@ def _run_edit_form(user: dict, run: dict, key_prefix: str) -> bool:
         submitted = st.form_submit_button("✏️ 수정 저장", type="primary", use_container_width=True)
     if not submitted:
         return False
+    new_run_type = run_type_from_option(type_pick)
     with st.spinner("기록을 수정하고 페이스를 다시 계산하고 있어요..."):
         ok, msg = db.update_run(
             rid, user, new_date=new_date.isoformat(),
             distance_km=new_km, duration_sec=logic.parse_hms(new_h, new_m, new_s),
             course=new_course, memo=new_memo, run_time=new_time.strftime("%H:%M"),
-            public=new_public)
+            public=new_public, run_type=new_run_type)
     flash(msg, "success" if ok else "error")
     if ok:
         st.session_state.pop("edit_run_feed", None)
@@ -156,7 +173,14 @@ def _last_run_feedback(user: dict) -> None:
     feedback = coach.run_feedback(run, runs, db.get_goal(user["id"]))
     ui.md(ui.coach_feedback_card(feedback))
     points = db.route_points_of(run)
-    if points:
+    if is_treadmill(run):
+        # 실내 · 러닝머신은 지도 대신 실내 배지와 (있으면) 계기판 인증 사진을 보여 준다
+        ui.md(ui.indoor_run_banner(run))
+        photo = db.run_photo_bytes(rid) if run.get("has_proof_photo") else None
+        if photo:
+            st.image(photo, use_container_width=True)
+            st.caption("📷 러닝머신 계기판 인증 사진")
+    elif points:
         ui.md(ui.section("내가 달린 경로", f'{logic.fmt_km(run.get("distance_km"))}km · GPX 지도'))
         mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "오늘 러닝"}],
                                         height=300), height=300)
@@ -251,9 +275,27 @@ def _gpx_uploader(user: dict) -> dict:
 
 
 def _record_form(user: dict):
-    ui.md(ui.section("러닝 기록", "GPX를 올리면 거리·시간·경로가 자동으로 채워져요",
-                     right='<span class="sj-chip cyan">🗺️ GPX 지원</span>'))
-    info = _gpx_uploader(user)
+    ui.md(ui.section("러닝 기록", "야외는 GPX·GPS로, 실내 러닝머신은 계기판의 거리·시간으로 기록해요",
+                     right='<span class="sj-chip cyan">🗺️ GPX · 🏠 러닝머신</span>'))
+    type_pick = st.radio(
+        "러닝 유형", RUN_TYPE_OPTIONS, horizontal=True, key="record_run_type",
+        help="실내 · 러닝머신을 고르면 GPS·GPX 없이 거리·시간만으로 저장돼요.",
+    )
+    run_type = run_type_from_option(type_pick)
+    treadmill = run_type == RUN_TYPE_TREADMILL
+    info = {} if treadmill else _gpx_uploader(user)
+    proof_file = None
+    proof_nonce = int(st.session_state.get("proof_photo_nonce", 0))
+    if treadmill:
+        ui.md(ui.indoor_guidance_card())
+        proof_file = st.file_uploader(
+            "계기판 인증 사진 (선택 · JPG · PNG · WEBP)", type=["jpg", "jpeg", "png", "webp"],
+            key=f"run_proof_photo_{proof_nonce}",
+            help="러닝머신 계기판 사진이 있으면 기록과 피드 카드에 함께 보여요.",
+        )
+        if proof_file is not None:
+            st.image(proof_file.getvalue(), use_container_width=True,
+                     caption="📷 계기판 인증 사진 미리보기")
     today = logic.now_kst().date()
     start_date = today
     run_time_default = dt.time(19, 0)
@@ -283,36 +325,56 @@ def _record_form(user: dict):
                                   value=int(st.session_state.get("su_m_gpx") or 30) if info else 30, step=1)
         seconds = h3.number_input("초", min_value=0, max_value=59,
                                   value=int(st.session_state.get("su_s_gpx") or 0) if info else 0, step=5)
-        course_names = [c["name"] + f" ({c['km']}km)" for c in COURSES]
-        preset = st.session_state.get("preset_course")
-        preset_idx = next((i + 1 for i, n in enumerate(course_names) if n.startswith(str(preset))), 0) if preset else 0
-        choice = st.selectbox("코스", ["자유 코스"] + course_names, index=preset_idx)
-        custom = st.text_input("코스 직접 입력 (선택)", placeholder="예: 수원천 야간런")
+        if treadmill:
+            choice = "자유 코스"
+            custom = st.text_input("장소 · 러닝머신 이름 (선택)",
+                                   placeholder="예: 헬스장 러닝머신, 집 트레드밀")
+        else:
+            course_names = [c["name"] + f" ({c['km']}km)" for c in COURSES]
+            preset = st.session_state.get("preset_course")
+            preset_idx = next((i + 1 for i, n in enumerate(course_names) if n.startswith(str(preset))), 0) if preset else 0
+            choice = st.selectbox("코스", ["자유 코스"] + course_names, index=preset_idx)
+            custom = st.text_input("코스 직접 입력 (선택)", placeholder="예: 수원천 야간런")
         memo = st.text_input("한 줄 메모 (선택)", placeholder="오늘 컨디션, 함께 뛴 사람 등", max_chars=100)
         c3, c4 = st.columns([1, 1])
         with c3:
             share = st.checkbox("톡방에 자동 공유", value=True)
         with c4:
             room = st.selectbox("공유할 톡방", ["전체톡", "번개모집톡"], label_visibility="collapsed")
-        share_public = st.checkbox("🌍 지도에 경로 공개 (다른 러너가 내 코스를 보고 도전할 수 있어요)",
-                                   value=bool(info), help="GPX 경로가 있을 때만 코스 지도에 표시돼요.")
-        submitted = st.form_submit_button("🏃 기록 저장", type="primary", use_container_width=True)
+        if treadmill:
+            share_public = False
+            st.caption("🏠 실내 · 러닝머신 기록은 지도 경로·지도 공개 없이 저장돼요.")
+        else:
+            share_public = st.checkbox("🌍 지도에 경로 공개 (다른 러너가 내 코스를 보고 도전할 수 있어요)",
+                                       value=bool(info), help="GPX 경로가 있을 때만 코스 지도에 표시돼요.")
+        submitted = st.form_submit_button(
+            "🏠 러닝머신 기록 저장" if treadmill else "🏃 기록 저장",
+            type="primary", use_container_width=True)
 
     if not submitted:
         return
-    course = custom.strip() or ("" if choice == "자유 코스" else choice.split(" (")[0])
-    if info and not course:
-        course = (info.get("name") or "").strip()[:60]
+    if treadmill:
+        course = custom.strip() or "러닝머신"
+    else:
+        course = custom.strip() or ("" if choice == "자유 코스" else choice.split(" (")[0])
+        if info and not course:
+            course = (info.get("name") or "").strip()[:60]
+    proof_raw = proof_file.getvalue() if (treadmill and proof_file is not None) else None
     with st.spinner("러닝 기록을 저장하고 있어요..."):
         ok, msg, rid = db.save_run(
             user, date_str.strftime("%Y-%m-%d"), distance, hours, minutes, seconds,
             course=course, memo=memo, run_time=run_time.strftime("%H:%M"),
             share_chat=share, room=room,
-            route_points=info.get("points") if info else None,
-            elevation_gain=gpx.elevation_gain_of(info),
-            share_public=share_public, source="gpx" if info else "manual",
-            gpx_name=info.get("name", "") if info else "",
+            route_points=None if treadmill else (info.get("points") if info else None),
+            elevation_gain=0 if treadmill else gpx.elevation_gain_of(info),
+            share_public=False if treadmill else share_public,
+            source="manual" if treadmill else ("gpx" if info else "manual"),
+            gpx_name="" if treadmill else (info.get("name", "") if info else ""),
+            run_type=run_type,
         )
+        if ok and proof_raw:
+            p_ok, p_msg = db.add_run_photo(rid, user, proof_raw)
+            msg = f"{msg} · {p_msg}" if p_ok else f"{msg} · ({p_msg})"
         new = db.evaluate_user_badges(user) if ok else []
     if ok:
         flash(msg + (f" · 새 뱃지 {len(new)}개!" if new else ""), "success")
@@ -321,6 +383,8 @@ def _record_form(user: dict):
         st.session_state.pop("gpx_info", None)
         st.session_state.pop("gpx_fill", None)
         st.session_state.pop("preset_course", None)
+        if proof_raw:
+            st.session_state["proof_photo_nonce"] = proof_nonce + 1
         st.rerun()
     else:
         flash(msg, "error")
@@ -346,6 +410,8 @@ def _feed_tab(user: dict):
         type_info = coach.classify_run(run.get("distance_km"), run.get("pace_sec"),
                                        run.get("duration_sec"))
         points = db.route_points_of(run)
+        indoor = is_treadmill(run)
+        photo_data = db.run_photo_bytes(rid) if (indoor and run.get("has_proof_photo")) else None
         ui.md(ui.run_feed_card(run, cheers.get(rid, 0), comments.get(rid, 0), rid in my_cheers,
                                is_me=is_me, type_info=type_info, has_route=bool(points)))
         c1, c2, c3, c4 = st.columns(4)
@@ -362,7 +428,13 @@ def _feed_tab(user: dict):
                 st.session_state["open_comment"] = None if current == rid else rid
                 st.rerun()
         with c3:
-            if points and (run.get("public") or is_me):
+            if indoor:
+                if photo_data is not None:
+                    if st.button("📷 인증 사진", key=f"photo_toggle_{rid}", use_container_width=True):
+                        current = st.session_state.get("open_photo")
+                        st.session_state["open_photo"] = None if current == rid else rid
+                        st.rerun()
+            elif points and (run.get("public") or is_me):
                 if st.button("🗺️ 경로", key=f"map_toggle_{rid}", use_container_width=True):
                     current = st.session_state.get("open_map")
                     st.session_state["open_map"] = None if current == rid else rid
@@ -385,6 +457,9 @@ def _feed_tab(user: dict):
             mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "러닝"}],
                                             height=280), height=280)
             st.caption("공개된 경로만 지도로 볼 수 있어요.")
+        if indoor and st.session_state.get("open_photo") == rid and photo_data is not None:
+            st.image(photo_data, use_container_width=True)
+            st.caption("📷 러닝머신 계기판 인증 사진")
         if st.session_state.get("open_comment") == rid:
             cmt_rows = db.list_run_comments(rid, limit=20)
             for cmt in cmt_rows:
@@ -410,8 +485,8 @@ def _card_maker(user: dict, runs: list):
     if not runs:
         ui.md(ui.empty("🃏", "나의 러닝 카드로 만들 기록이 아직 없어요."))
         return
-    options = {f'{r["date"]} · {logic.fmt_km(r["distance_km"])}km · {logic.fmt_pace(r.get("pace_sec"))}/km': r
-               for r in runs}
+    options = {f'{r["date"]} · {logic.fmt_km(r["distance_km"])}km · {logic.fmt_pace(r.get("pace_sec"))}/km'
+               + (' · 🏠 실내' if is_treadmill(r) else ''): r for r in runs}
     label = st.selectbox("나의 러닝 카드로 만들 기록", list(options.keys()), key="card_run_pick")
     run = options[label]
     theme = card.pace_theme(run.get("pace_sec"))
@@ -513,6 +588,9 @@ def render(user: dict):
                 m_km = sum(logic.to_float(r["distance_km"], 0) or 0 for r in month_runs)
                 with st.expander(f'{logic.month_label(month)} · {len(month_runs)}회 · {logic.fmt_km(m_km)}km'):
                     for r in month_runs:
+                        indoor_tag = (f' <span class="sj-chip gold" style="margin-left:4px">'
+                                      f'{TREADMILL_BADGE}</span>') if is_treadmill(r) else ""
+                        photo_tag = ' · 📷' if r.get("has_proof_photo") else ""
                         ui.md(f"""
 <div class="sj-li" style="margin-bottom:6px">
   <div style="text-align:center;min-width:44px">
@@ -520,10 +598,22 @@ def render(user: dict):
     <div class="sj-muted" style="font-size:10px">km</div>
   </div>
   <div style="flex:1;min-width:0">
-    <div class="t">{ui.esc(r['date'][5:])} · {logic.fmt_duration(r['duration_sec'])} · {logic.fmt_pace(r.get('pace_sec'))}/km</div>
+    <div class="t">{ui.esc(r['date'][5:])} · {logic.fmt_duration(r['duration_sec'])} · {logic.fmt_pace(r.get('pace_sec'))}/km{indoor_tag}{photo_tag}</div>
     <div class="m">{ui.esc(r.get('course') or '자유 코스')}{(' · ' + ui.esc(r['memo'])) if r.get('memo') else ''}</div>
   </div>
 </div>""")
+                        if is_treadmill(r) and r.get("has_proof_photo"):
+                            photo = db.run_photo_bytes(r["_id"])
+                            if photo:
+                                if st.button("📷 계기판 인증 사진 보기", key=f"mphoto_{r['_id']}",
+                                             use_container_width=True,
+                                             type="primary" if st.session_state.get("open_mine_photo") == str(r["_id"]) else "secondary"):
+                                    current = st.session_state.get("open_mine_photo")
+                                    st.session_state["open_mine_photo"] = None if current == str(r["_id"]) else str(r["_id"])
+                                    st.rerun()
+                                if st.session_state.get("open_mine_photo") == str(r["_id"]):
+                                    st.image(photo, use_container_width=True)
+                                    st.caption("📷 러닝머신 계기판 인증 사진")
                         ec1, ec2 = st.columns(2)
                         with ec1:
                             if st.button("✏️ 수정", key=f"editm_{r['_id']}", use_container_width=True,

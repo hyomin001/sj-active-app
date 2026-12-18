@@ -42,7 +42,11 @@ from utils.constants import (
     MISSION_BY_ID,
     MISSIONS,
     REGIONS,
+    RUN_TYPE_OUTDOOR,
+    RUN_TYPE_TREADMILL,
     SECURITY_QUESTIONS,
+    normalize_run_type,
+    run_type_of,
 )
 
 # ============================================================
@@ -214,6 +218,7 @@ def init_indexes():
     db.badges.create_index([("user_id", ASCENDING), ("earned_at", DESCENDING)])
     db.photos.create_index([("created_at", DESCENDING)])
     db.photos.create_index([("date", DESCENDING)])
+    db.run_photos.create_index("run_id", unique=True)
     db.rivals.create_index([("week", ASCENDING), ("a_id", ASCENDING)])
     db.rivals.create_index([("week", ASCENDING), ("b_id", ASCENDING)])
     db.rival_history.create_index([("week", ASCENDING), ("a_id", ASCENDING)])
@@ -752,6 +757,7 @@ def delete_user(user_id):
     db.votes.delete_many({"user_id": uid})
     db.messages.delete_many({"user_id": uid})
     db.photos.delete_many({"user_id": uid})
+    db.run_photos.delete_many({"user_id": uid})
     db.bamboo.delete_many({"author_id": uid})
     db.rivals.delete_many({"$or": [{"a_id": uid}, {"b_id": uid}]})
     db.rival_history.delete_many({"$or": [{"a_id": uid}, {"b_id": uid}]})
@@ -954,14 +960,30 @@ def attendance_count(user_id) -> int:
 # ============================================================
 # 러닝 기록
 # ============================================================
+def _run_type_match_query(run_type_key: str) -> dict:
+    """같은 러닝 유형의 기록만 찾는 MongoDB 조건(중복 저장 검사용).
+
+    run_type 필드가 없는 기존 기록은 야외(outdoor)로 본다.
+    """
+    if run_type_key == RUN_TYPE_TREADMILL:
+        return {"run_type": RUN_TYPE_TREADMILL}
+    return {"$or": [{"run_type": RUN_TYPE_OUTDOOR}, {"run_type": {"$exists": False}},
+                    {"run_type": None}, {"run_type": ""}]}
+
+
 def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course="", memo="",
              run_time="", share_chat=False, room="전체톡", route_points=None,
-             elevation_gain=0, area="", share_public=False, source="manual", gpx_name=""):
+             elevation_gain=0, area="", share_public=False, source="manual", gpx_name="",
+             run_type=RUN_TYPE_OUTDOOR):
     """러닝 기록 저장.
 
     v3.0.0 확장: GPX 경로(route_points)·획득 고도·지역·지도 공개(share_public)를 함께 저장한다.
+    v3.2.4 확장: run_type('outdoor' | 'treadmill'). 실내 · 러닝머신은 GPS·GPX 경로 없이
+    거리·시간만으로 저장하며, 지도 공개(public)와 경로·고도는 저장하지 않는다.
     기존 호출(위치 인자 7개 + course/memo/run_time/share_chat/room)은 그대로 동작한다.
     """
+    run_type_key = normalize_run_type(run_type)
+    treadmill = run_type_key == RUN_TYPE_TREADMILL
     km = logic.to_float(distance_km, 0) or 0
     duration = logic.parse_hms(hours, minutes, seconds)
     if km <= 0:
@@ -981,38 +1003,105 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
     if raw_pace < MIN_PACE_SEC:
         return False, "페이스가 2분/km보다 빨라요. 거리와 시간을 다시 확인해주세요.", None
     dup = get_db().runs.find_one({"user_id": user["id"], "date": date_str,
-                                 "distance_km": round(km, 3), "duration_sec": duration})
+                                 "distance_km": round(km, 3), "duration_sec": duration,
+                                 **_run_type_match_query(run_type_key)})
     if dup:
         return False, "같은 날짜·거리·시간의 기록이 이미 있어요. 중복 저장은 막았어요.", None
-    points = _clean_route_points(route_points)
+    points = [] if treadmill else _clean_route_points(route_points)
     doc = {
         "user_id": user["id"], "nickname": user["nickname"], "department": user["department"],
         "date": date_str, "distance_km": round(km, 3), "duration_sec": duration,
         "pace_sec": pace, "course": (course or "").strip()[:60], "memo": (memo or "").strip()[:300],
         "run_time": (run_time or "")[:5], "created_at": _now(),
         "area": (area or user.get("department") or "")[:20],
-        "public": bool(share_public),
-        "source": "gpx" if source == "gpx" else "manual",
+        "public": False if treadmill else bool(share_public),
+        "source": "manual" if treadmill else ("gpx" if source == "gpx" else "manual"),
+        "run_type": run_type_key,
     }
     if points:
         doc["route_points"] = points
         doc["gpx_name"] = (gpx_name or "")[:60]
-    gain = logic.to_int(elevation_gain, 0) or 0
-    if gain > 0:
-        doc["elevation_gain"] = min(gain, 20000)
+    if not treadmill:
+        gain = logic.to_int(elevation_gain, 0) or 0
+        if gain > 0:
+            doc["elevation_gain"] = min(gain, 20000)
     res = get_db().runs.insert_one(doc)
     rid = str(res.inserted_id)
     clear_read_cache()
     exp, point = logic.run_rewards(km)
     awarded, _lv = _add_exp_capped(user["id"], exp, point, kind="run", dedupe=f"run:{rid}")
+    prefix = "🏠 러닝머신 " if treadmill else ""
     if share_chat:
+        chat_prefix = "🏠 실내 · 러닝머신 " if treadmill else ""
         send_message(room, user,
-                     f"{date_str[5:]} {logic.fmt_km(km)}km 완주! "
+                     f"{chat_prefix}{date_str[5:]} {logic.fmt_km(km)}km 완주! "
                      f"{logic.fmt_duration(duration)} · {logic.fmt_pace(pace)}/km",
                      kind="run", ref_id=rid, award=False)
     if awarded:
-        return True, f"{logic.fmt_km(km)}km 기록 완료! +{exp} EXP", rid
-    return True, f"{logic.fmt_km(km)}km 기록 완료! (오늘 러닝 EXP 한도 도달)", rid
+        return True, f"{prefix}{logic.fmt_km(km)}km 기록 완료! +{exp} EXP", rid
+    return True, f"{prefix}{logic.fmt_km(km)}km 기록 완료! (오늘 러닝 EXP 한도 도달)", rid
+
+
+# ---------------------------------------------------------------- 기록 계기판 인증 사진 (v3.2.4)
+MAX_RUN_PHOTO_BYTES = 4_000_000
+
+
+def add_run_photo(run_id, user: dict, raw: bytes) -> tuple[bool, str]:
+    """러닝 기록(실내 · 러닝머신)의 계기판 인증 사진 1장을 첨부하거나 교체한다.
+
+    사진 바이트는 runs 문서에 넣지 않고 run_photos 컬렉션(run_id당 1장)에 따로 보관해
+    기록 목록 조회가 무거워지지 않게 한다. 기록 문서에는 has_proof_photo만 표시한다.
+    """
+    oid = _oid(run_id)
+    if not oid:
+        return False, "기록을 찾을 수 없어요."
+    db = get_db()
+    run = db.runs.find_one({"_id": oid})
+    if not run:
+        return False, "기록을 찾을 수 없어요."
+    if not _is_run_owner(run, user):
+        return False, "내 기록에만 사진을 첨부할 수 있어요."
+    if not raw:
+        return False, "사진 파일이 비어 있어요."
+    try:
+        data = process_image(raw)
+    except Exception:
+        return False, "이미지 파일을 읽을 수 없어요. JPG/PNG로 다시 시도해주세요."
+    if len(data) > MAX_RUN_PHOTO_BYTES:
+        return False, "사진 용량이 너무 커요. 다른 사진으로 시도해주세요."
+    doc = {"run_id": str(oid), "user_id": run.get("user_id"), "data": data,
+           "size_bytes": len(data), "created_at": _now()}
+    db.run_photos.update_one({"run_id": str(oid)}, {"$set": doc}, upsert=True)
+    db.runs.update_one({"_id": oid}, {"$set": {"has_proof_photo": True}})
+    try:
+        _run_photo_bytes_cached.clear()
+    except Exception:
+        pass
+    clear_read_cache()
+    return True, "📷 러닝머신 계기판 인증 사진을 첨부했어요."
+
+
+def _run_photo_bytes_uncached(run_id: str):
+    doc = get_db().run_photos.find_one({"run_id": str(run_id)}, {"data": 1})
+    return doc.get("data") if doc else None
+
+
+@st.cache_data(ttl=3600, max_entries=60, show_spinner=False)
+def _run_photo_bytes_cached(run_id: str):
+    return _run_photo_bytes_uncached(run_id)
+
+
+def run_photo_bytes(run_id):
+    """기록의 계기판 인증 사진 바이트(없으면 None)."""
+    rid = str(run_id or "")
+    if not rid:
+        return None
+    if not read_cache_active():
+        return _run_photo_bytes_uncached(rid)
+    try:
+        return _run_photo_bytes_cached(rid)
+    except Exception:
+        return _run_photo_bytes_uncached(rid)
 
 
 def delete_run(user_id, run_id):
@@ -1028,6 +1117,11 @@ def delete_run(user_id, run_id):
     res = db.runs.delete_one({"_id": oid, "user_id": uid})
     if not res.deleted_count:
         return False, "기록을 찾을 수 없어요."
+    db.run_photos.delete_one({"run_id": str(oid)})
+    try:
+        _run_photo_bytes_cached.clear()
+    except Exception:
+        pass
     _revoke_exp(uid, f"run:{oid}")
     clear_read_cache()
     return True, "기록을 삭제했어요."
@@ -1067,7 +1161,7 @@ def admin_list_runs(admin: dict, keyword: str = "", user_id: str = "",
 
 
 def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None, new_date=None,
-                   course=None, memo=None, run_time=None, public=None, area=None):
+                   course=None, memo=None, run_time=None, public=None, area=None, run_type=None):
     """기록 수정 공통 처리 — 본인/관리자 검증은 호출부에서 한다.
 
     거리·시간이 바뀌면 페이스를 다시 계산하고 그 기록으로 받은 EXP·포인트도 새 거리 기준으로
@@ -1100,9 +1194,12 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
         if logic.parse_date(date_str) > logic.now_kst().date():
             return False, "오늘 이후 날짜로는 수정할 수 없어요."
 
+    cur_type = run_type_of(run)
+    new_type = normalize_run_type(run_type) if run_type is not None else cur_type
+    treadmill = new_type == RUN_TYPE_TREADMILL
     dup = db.runs.find_one({"user_id": run["user_id"], "date": date_str,
                             "distance_km": round(km, 3), "duration_sec": dur,
-                            "_id": {"$ne": oid}})
+                            "_id": {"$ne": oid}, **_run_type_match_query(new_type)})
     if dup:
         return False, "같은 회원의 같은 날짜·거리·시간 기록이 이미 있어요."
 
@@ -1110,6 +1207,7 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
     changes = {
         "date": date_str, "distance_km": round(km, 3), "duration_sec": dur, "pace_sec": pace,
         "edited_at": _now(), "edited_by": (editor or {}).get("nickname", ""),
+        "run_type": new_type,
     }
     if course is not None:
         changes["course"] = str(course).strip()[:60]
@@ -1118,10 +1216,15 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
     if run_time is not None:
         changes["run_time"] = str(run_time)[:5]
     if public is not None:
-        changes["public"] = bool(public)
+        changes["public"] = bool(public) and not treadmill
     if area is not None:
         changes["area"] = str(area).strip()[:20]
-    db.runs.update_one({"_id": oid}, {"$set": changes})
+    update_doc = {"$set": changes}
+    if treadmill:
+        changes["public"] = False
+        # 실내 러닝머신으로 바꾸면 지도 경로·고도·GPX 이름은 지운다(지도에 표시하지 않음)
+        update_doc["$unset"] = {"route_points": "", "elevation_gain": "", "gpx_name": ""}
+    db.runs.update_one({"_id": oid}, update_doc)
 
     # 거리가 바뀌면 그 기록으로 지급된 EXP·포인트를 새 거리 기준으로 다시 맞춘다
     exp_doc = db.exp_log.find_one({"user_id": run["user_id"], "dedupe": f"run:{oid}"})
@@ -1139,8 +1242,10 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
                 "points": max(0, int(user.get("points", 0) or 0) + diff_point),
             }})
     tail = f' · 페이스 {logic.fmt_pace(pace)}/km'
+    if run_type is not None:
+        tail += " · 🏠 실내 · 러닝머신" if treadmill else " · 🏃 야외 러닝"
     if public is not None:
-        tail += " · 지도 공개 ON" if public else " · 지도 비공개"
+        tail += " · 지도 공개 ON" if (public and not treadmill) else " · 지도 비공개"
     clear_read_cache()
     if diff_exp or diff_point:
         tail += f" · EXP·포인트 {diff_exp:+d}/{diff_point:+d} 재정산"
@@ -1148,7 +1253,7 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
 
 
 def update_run(run_id, user: dict, distance_km=None, duration_sec=None, new_date=None,
-               course=None, memo=None, run_time=None, public=None, area=None):
+               course=None, memo=None, run_time=None, public=None, area=None, run_type=None):
     """내가 올린 러닝 기록을 직접 수정한다.
 
     본인 기록만 고칠 수 있다(username·user_id 일치 검증, 관리자는 예외).
@@ -1163,7 +1268,7 @@ def update_run(run_id, user: dict, distance_km=None, duration_sec=None, new_date
         return False, "내가 올린 기록만 수정할 수 있어요."
     return _run_edit_core(run, user, distance_km=distance_km, duration_sec=duration_sec,
                           new_date=new_date, course=course, memo=memo, run_time=run_time,
-                          public=public, area=area)
+                          public=public, area=area, run_type=run_type)
 
 
 def _is_run_owner(run: dict, user: dict) -> bool:
@@ -1176,7 +1281,7 @@ def _is_run_owner(run: dict, user: dict) -> bool:
 
 
 def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, new_date=None,
-                     course=None, memo=None, run_time=None, public=None, area=None):
+                     course=None, memo=None, run_time=None, public=None, area=None, run_type=None):
     """관리자가 회원의 운동 기록을 수정한다. 페이스를 다시 계산하고 EXP·포인트도 재정산한다."""
     if not (admin or {}).get("is_admin"):
         return False, "관리자만 기록을 수정할 수 있어요."
@@ -1186,7 +1291,7 @@ def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, n
         return False, "기록을 찾을 수 없어요."
     return _run_edit_core(run, admin, distance_km=distance_km, duration_sec=duration_sec,
                           new_date=new_date, course=course, memo=memo, run_time=run_time,
-                          public=public, area=area)
+                          public=public, area=area, run_type=run_type)
 
 
 def admin_delete_run(run_id, admin: dict):
@@ -1201,6 +1306,11 @@ def admin_delete_run(run_id, admin: dict):
     res = db.runs.delete_one({"_id": oid})
     if not res.deleted_count:
         return False, "기록을 찾을 수 없어요."
+    db.run_photos.delete_one({"run_id": str(oid)})
+    try:
+        _run_photo_bytes_cached.clear()
+    except Exception:
+        pass
     _revoke_exp(run["user_id"], f"run:{oid}")
     clear_read_cache()
     return True, f'{run.get("nickname", "회원")}님의 {logic.fmt_km(run.get("distance_km"))}km 기록을 삭제하고 EXP·포인트를 회수했어요.'

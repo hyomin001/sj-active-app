@@ -12,7 +12,7 @@ import html
 import streamlit as st
 
 from utils import loading, logic
-from utils.constants import area_label
+from utils.constants import TREADMILL_BADGE, area_label, is_treadmill
 
 VOLT = "#B6FF3B"
 CYAN = "#38E1FF"
@@ -1000,6 +1000,41 @@ def _chip(text: str, cls: str = "") -> str:
     return f'<span class="sj-chip {cls}">{text}</span>'
 
 
+def indoor_guidance_card() -> str:
+    """실내 · 러닝머신 기록 선택 시 보여 주는 안내 카드(GPS·GPX 없이 기록)."""
+    return f"""
+<div class="sj-card" style="border-color:rgba(255,201,58,.4);background:linear-gradient(135deg,rgba(255,201,58,.10),rgba(19,26,30,.96))">
+  <div class="sj-row" style="align-items:flex-start">
+    <div style="flex:1;min-width:0">
+      <div style="font-weight:900;font-size:14px">🏠 실내 · 러닝머신 기록</div>
+      <div class="sj-muted" style="font-size:11px;margin-top:2px">러닝머신 계기판의 거리와 시간만 있으면 돼요</div>
+    </div>
+    <span class="sj-chip gold">GPS·GPX 불필요</span>
+  </div>
+  <ul style="margin:10px 0 0;padding-left:17px;font-size:12.4px;line-height:1.62">
+    <li>계기판에 나온 <b>거리(km)</b>와 <b>걸린 시간</b>을 그대로 적어 주세요. 날짜·메모도 함께 남길 수 있어요.</li>
+    <li>GPS·GPX 경로 없이 저장되고 지도에는 표시되지 않아요. <b>피드·랭킹·통계·EXP에는 같은 러닝 기록으로 반영</b>돼요.</li>
+    <li>계기판 사진이 있으면 아래에서 함께 올려 인증할 수 있어요. <b>(선택)</b></li>
+  </ul>
+</div>
+"""
+
+
+def indoor_run_banner(run: dict) -> str:
+    """저장 직후·카드 주변에 보여 주는 실내 · 러닝머신 기록 배너(지도 대신)."""
+    run = run or {}
+    photo = " · 📷 계기판 인증 사진" if run.get("has_proof_photo") else ""
+    return f"""
+<div class="sj-card" style="border-color:rgba(255,201,58,.4);background:linear-gradient(135deg,rgba(255,201,58,.10),rgba(19,26,30,.96))">
+  <div class="sj-row">
+    <div style="font-weight:900;font-size:14px">{TREADMILL_BADGE}</div>
+    <span class="sj-chip gold">GPS·GPX 없음{photo}</span>
+  </div>
+  <div class="sj-muted" style="font-size:12px;margin-top:4px">러닝머신 계기판의 거리·시간으로 기록했어요. 지도 경로는 없고, 피드·랭킹·통계에는 같은 러닝 기록으로 반영돼요.</div>
+</div>
+"""
+
+
 def run_feed_card(run: dict, cheer_count: int = 0, comment_count: int = 0, cheered: bool = False,
                   is_me: bool = False, type_info: dict = None, has_route: bool = False) -> str:
     """러닝 피드 카드 한 장."""
@@ -1014,12 +1049,17 @@ def run_feed_card(run: dict, cheer_count: int = 0, comment_count: int = 0, cheer
     course = esc(run.get("course") or "자유 코스")
     memo = esc(run.get("memo") or "")
     elev = run.get("elevation_gain") or 0
+    indoor = is_treadmill(run)
     badges = []
-    if has_route:
+    if indoor:
+        badges.append(_chip(TREADMILL_BADGE, "gold"))
+        if run.get("has_proof_photo"):
+            badges.append(_chip("📷 계기판 인증", "cyan"))
+    if has_route and not indoor:
         badges.append(_chip("🗺️ 지도 공개", "cyan"))
-    if run.get("public"):
+    if run.get("public") and not indoor:
         badges.append(_chip("🌍 전체 공개"))
-    if elev:
+    if elev and not indoor:
         badges.append(_chip(f"⛰ +{int(elev)}m"))
     memo_html = f'<div style="font-size:12.5px;color:#C9D3CD;margin-top:7px">{memo}</div>' if memo else ""
     me_chip = _chip("내 기록", "volt") if is_me else ""
