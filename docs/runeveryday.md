@@ -231,6 +231,8 @@ python3 -m pytest -q
 
 2026-12-18에 확인한 사실: `main`에 푸시하면 Cloud 로그에 `Pulling code changes… 🔄 Updated app!`가 찍히지만, **`utils/*.py`처럼 이미 import된 모듈은 그대로 메모리에 남아** 푸터 버전·실시간 측정 코드가 옛 버전으로 계속 돌았다(푸시 두 번 + 20분 대기 후에도 `v3.2.2`). Manage app → **Reboot app** 후에야 `v3.2.3`으로 바뀌었다. 실시간 측정처럼 `utils/` 안에서 동작이 바뀌는 수정은 **푸시 → Reboot → 푸터 버전 확인** 순서로 배포해야 한다.
 
+v3.2.4의 `app.py`에는 **자동 모듈 재적재**를 넣었다: 앱이 실행될 때 디스크 `utils/constants.py`의 `APP_VERSION`과 메모리의 `utils.constants.APP_VERSION`이 다르면 `utils.*`·`views.*`를 `sys.modules`에서 비워 새 코드를 다시 import한다(`_reload_utils_if_updated`, 차이가 있을 때만 `st.cache_resource.clear()`). 그래서 main 푸시만으로도 (Cloud가 새 `app.py`를 pull한 뒤 첫 요청에서) Reboot 없이 새 버전으로 바뀐다. 다만 Reboot이 가장 확실한 수단이다.
+
 ## 6. 배포 확인 체크리스트
 
 ### v3.2.4 추가 확인 (2026-12-18)
