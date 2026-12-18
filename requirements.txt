@@ -4,3 +4,4 @@ pymongo>=4.6
 dnspython>=2.5
 Pillow>=10.0
 folium>=0.14,<2
+# 2026-12-18 v3.2.4 반영
