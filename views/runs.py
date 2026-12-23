@@ -350,6 +350,7 @@ def _record_form(user: dict):
         submitted = st.form_submit_button(
             "🏠 러닝머신 기록 저장" if treadmill else "🏃 기록 저장",
             type="primary", use_container_width=True)
+    st.caption("📡 휴대폰 GPS로 바로 재는 실시간 측정은 이 페이지 맨 아래에 있어요.")
 
     if not submitted:
         return
@@ -528,7 +529,6 @@ def render(user: dict):
     ], cols=3))
 
     _last_run_feedback(user)
-    _live_run_section(user)
 
     feats = db.get_features()
 
@@ -645,3 +645,7 @@ def render(user: dict):
     with tab_heat:
         ui.md(_heatmap(db.heatmap_days(uid, 14)))
         st.caption("오늘 기록을 남기면 칸이 밝아져요. 연속 기록은 뱃지로도 이어집니다.")
+
+    # v3.2.5 — 실시간 측정 안내가 탭 위에 있어 ⚡ 피드가 첫 화면 밖으로 밀리지 않게, 페이지 맨 아래로 옮겼다
+    st.write("")
+    _live_run_section(user)

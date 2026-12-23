@@ -193,6 +193,11 @@ def test_runs_page_opens_feed_tab_first(monkeypatch):
     assert "➕ 기록" in labels
     text = _html(at)
     assert "12.25" in text and "🗺️ 지도 공개" in text and "🌍 전체 공개" in text
+    # v3.2.5 — 실시간 측정 안내는 탭 아래로 내려가 ⚡ 피드가 첫 화면에 들어온다
+    md = [m.value or "" for m in at.markdown]
+    idx_feed = next(i for i, v in enumerate(md) if "전체 러닝 피드" in v)
+    idx_live = next(i for i, v in enumerate(md) if "실시간 측정 — 시작 전" in v)
+    assert idx_feed < idx_live
 
     # 기록하러 들어오면 ➕ 기록 탭이 먼저 열린다
     at.session_state["runs_open_tab"] = "record"
