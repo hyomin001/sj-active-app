@@ -123,8 +123,8 @@ def _run_edit_form(user: dict, run: dict, key_prefix: str) -> bool:
                                  key=f"{key_prefix}_time_{rid}")
         k1, k2 = st.columns([1.2, 1])
         new_km = k1.number_input("거리 (km)", min_value=0.1, max_value=200.0,
-                                 value=float(run.get("distance_km") or 0.1), step=0.1,
-                                 format="%.1f", key=f"{key_prefix}_km_{rid}")
+                                 value=float(run.get("distance_km") or 0.1), step=0.01,
+                                 format="%.2f", key=f"{key_prefix}_km_{rid}")
         with k2:
             st.caption(f'지금 페이스 {logic.fmt_pace(run.get("pace_sec"))}/km · 저장하면 다시 계산돼요')
         h1, h2, h3 = st.columns(3)
@@ -254,7 +254,7 @@ def _gpx_uploader(user: dict) -> dict:
             # 폼 위젯 기본값은 '새 파일'마다 한 번만 채운다(사용자가 고친 값을 덮지 않게)
             st.session_state["gpx_filled_key"] = key
             st.session_state["gpx_fill"] = info
-            st.session_state["su_distance_gpx"] = min(200.0, max(0.1, round(info["distance_km"], 1)))
+            st.session_state["su_distance_gpx"] = min(200.0, max(0.1, round(info["distance_km"], 2)))
             sec = int(info.get("duration_sec") or 0)
             st.session_state["su_h_gpx"] = min(23, sec // 3600)
             st.session_state["su_m_gpx"] = (sec % 3600) // 60
@@ -313,7 +313,7 @@ def _record_form(user: dict):
         c1, c2 = st.columns([1.2, 1])
         with c1:
             distance = st.number_input("거리 (km)", min_value=0.1, max_value=200.0, value=distance_default,
-                                       step=0.1, format="%.1f")
+                                       step=0.01, format="%.2f")
         with c2:
             run_time = st.time_input("출발 시각", value=run_time_default, step=300,
                                      help="새벽/야간 러너 뱃지 판정에 쓰여요")

@@ -93,8 +93,8 @@ def _runs(user: dict):
                                          max_value=logic.now_kst().date(), format="YYYY-MM-DD",
                                          key=f"rd_{rid}")
                 new_km = d2.number_input("거리 (km)", min_value=0.1, max_value=200.0,
-                                         value=float(r.get("distance_km") or 0.1), step=0.1,
-                                         format="%.1f", key=f"rk_{rid}")
+                                         value=float(r.get("distance_km") or 0.1), step=0.01,
+                                         format="%.2f", key=f"rk_{rid}")
                 h1, h2, h3 = st.columns(3)
                 new_h = h1.number_input("시", min_value=0, max_value=23, value=int(hours), step=1,
                                         key=f"rh_{rid}")

@@ -168,6 +168,7 @@ def test_feed_card_badge_follows_public_flag():
 # ---------------------------------------------------------------- 3) 거리 표시
 def test_fmt_km_two_decimals():
     assert logic.fmt_km(12.25) == "12.25"
+    assert logic.fmt_km(12.245) == "12.25"     # 실수 이진 오차 없이 사람이 기대하는 반올림
     assert logic.fmt_km(5.0) == "5.0"
     assert logic.fmt_km(12.2) == "12.2"
     assert logic.fmt_km(12.20) == "12.2"

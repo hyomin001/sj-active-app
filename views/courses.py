@@ -265,7 +265,7 @@ def _share_tab(user: dict):
         with c2:
             km_default = round(info["distance_km"], 2) if info.get("ok") else 5.0
             distance = st.number_input("거리 (km)", min_value=0.1, max_value=300.0, value=float(km_default),
-                                       step=0.1, format="%.1f")
+                                       step=0.01, format="%.2f")
         start_note = st.text_input("출발지 메모 (선택)", placeholder="예: 매교동 수원천 시작점")
         description = st.text_area("코스 설명 (선택)", placeholder="어떤 코스인지 한두 줄로 소개해 주세요",
                                    max_chars=400, height=80)

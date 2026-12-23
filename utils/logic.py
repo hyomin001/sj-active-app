@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import datetime as dt
 import math
+from decimal import Decimal, ROUND_HALF_UP
 from typing import Iterable, Optional
 
 from utils.constants import (
@@ -113,9 +114,12 @@ def fmt_km(km) -> str:
 
     v3.2.5: 12.25km가 ‘12.2’로 잘려 보이던 문제를 고쳤다.
       5.0 -> '5.0', 12.2 -> '12.2', 12.25 -> '12.25', 12.20 -> '12.2', 0/None -> '0.0'
+    소수 셋째 자리는 사람이 기대하는 반올림(half-up)으로 둘째 자리에 반영한다
+    (실수 12.245는 이진수라 f-string .2f로는 12.24로 내려가므로 Decimal로 계산).
     """
     v = to_float(km, 0.0) or 0.0
-    s = f"{v:.2f}"
+    d = Decimal(str(v)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    s = f"{d:.2f}"
     return s[:-1] if s.endswith("0") else s
 
 
