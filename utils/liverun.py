@@ -35,8 +35,11 @@ Streamlit 컴포넌트 iframe 안에서는 두 가지가 모두 어렵기 때문
 - Leaflet 미니 지도(OSM 타일, 부모 문서에 동적 로드): 현재 위치 마커 + 정확도 원 + 이동 경로
 - 달리는 중 새로고침돼도 살아남게 localStorage에 임시 저장(12시간)
 
-측정을 마치면 결과를 URL 쿼리(`lrn`, `lr0..lrN`, `lrc`, `lrs`)로 실어 앱을 다시 열고,
+측정을 마치면 결과를 URL 쿼리(`lrn`, `lr0..lrN`, `lrc`, `lrs`, `lrp`)로 실어 앱을 다시 열고,
 Python(`handle_return`)이 `db.save_run`으로 저장한다 → EXP·포인트·AI 코치 피드백까지 한 번에.
+
+v3.2.5 — 측정 완료 화면에 **🌍 지도에 경로 공개** 체크박스(기본 켜짐)를 넣어, 실시간 측정
+기록도 지도(코스 지도 · 러너들의 GPX 기록)에 공개할지 고를 수 있다(`lrp=1|0`).
 """
 from __future__ import annotations
 
@@ -72,6 +75,7 @@ PARAM_COUNT = "lrn"
 PARAM_PREFIX = "lr"
 PARAM_COURSE = "lrc"
 PARAM_SHARE = "lrs"
+PARAM_PUBLIC = "lrp"       # v3.2.5 — 지도에 경로 공개(1) / 비공개(0), 값이 없으면 공개(True)
 PARAM_CHUNK = 2500         # 쿼리 한 칸 최대 길이(프록시 URL 길이 한도 안쪽)
 MAX_URL_LEN = 8000         # 저장 결과를 싣는 URL 전체 한도 — 넘으면 좌표를 더 솎아 낸다
 DEFAULT_COURSE = "실시간 측정"
@@ -373,6 +377,7 @@ def payload_to_params(payload: dict) -> dict:
     if course:
         params[PARAM_COURSE] = course
     params[PARAM_SHARE] = "1" if payload.get("share_chat") else "0"
+    params[PARAM_PUBLIC] = "0" if payload.get("public") is False else "1"
     return params
 
 
@@ -392,11 +397,13 @@ def pending_from_query(params) -> Optional[dict]:
         return None
     body["course"] = str(params.get(PARAM_COURSE, "") or "")[:60]
     body["share_chat"] = str(params.get(PARAM_SHARE, "0") or "0") == "1"
+    # v3.2.5 — lrp가 없던 예전 링크는 기본 공개(True)로 본다
+    body["public"] = str(params.get(PARAM_PUBLIC, "1") or "1") != "0"
     return body
 
 
 def _param_keys() -> list[str]:
-    return [PARAM_COUNT, PARAM_COURSE, PARAM_SHARE]
+    return [PARAM_COUNT, PARAM_COURSE, PARAM_SHARE, PARAM_PUBLIC]
 
 
 def _param_present(params, key: str) -> bool:
@@ -447,7 +454,18 @@ def normalize_payload(raw: Optional[dict]) -> Optional[dict]:
         "dropped": int(raw.get("dropped") or 0),
         "course": str(raw.get("course") or "").strip()[:60],
         "share_chat": bool(raw.get("share_chat")),
+        # v3.2.5 — 공개 여부는 값이 없으면 기본 True(공개). False/"0"만 비공개로 본다
+        "public": _public_flag(raw.get("public")),
     }
+
+
+def _public_flag(value, default: bool = True) -> bool:
+    """지도 공개 값 해석 — 없음/빈 값은 default, False·'0'·'false'만 비공개."""
+    if value is None or value == "":
+        return default
+    if isinstance(value, str):
+        return value.strip().lower() not in ("0", "false", "no", "off")
+    return bool(value)
 
 
 def save_payload(user: dict, raw: Optional[dict]) -> tuple[bool, str, Optional[str]]:
@@ -465,7 +483,7 @@ def save_payload(user: dict, raw: Optional[dict]) -> tuple[bool, str, Optional[s
         user, data["started"].date().isoformat(), data["distance_km"], hours, minutes, seconds,
         course=data["course"] or DEFAULT_COURSE, memo="", run_time=data["started"].strftime("%H:%M"),
         share_chat=data["share_chat"], route_points=[[p[0], p[1]] for p in data["points"]],
-        share_public=False, source="gpx", gpx_name=DEFAULT_COURSE,
+        share_public=data["public"], source="gpx", gpx_name=DEFAULT_COURSE,
     )
 
 
@@ -734,13 +752,14 @@ _TPL = """
     </div>
     <div class="sjlv-label">코스 이름 (선택)</div>
     <input class="sjlv-input" data-el="course" placeholder="예: 수원천 야간런" maxlength="40">
+    <label class="sjlv-check"><input type="checkbox" data-el="public" checked> 🌍 지도에 경로 공개 (다른 러너도 코스를 볼 수 있어요)</label>
     <label class="sjlv-check"><input type="checkbox" data-el="share"> 톡방에 자동 공유</label>
     <button class="sjlv-btn primary big" data-act="save">💾 달리기 종료 &amp; 저장</button>
     <div class="sjlv-row">
       <button class="sjlv-btn" data-act="more">계속 달리기</button>
       <button class="sjlv-btn danger" data-act="discard">버리기</button>
     </div>
-    <div class="sjlv-tiny">저장하면 거리·시간·경로가 기록되고, 지도에 경로가 남아요(공개는 기록 화면에서 바꿀 수 있어요).</div>
+    <div class="sjlv-tiny">저장하면 거리·시간·경로가 기록되고, <b>지도에 경로 공개</b>를 켜면 코스 지도와 '러너들의 GPX 기록'에 바로 올라가요(나중에 기록 화면에서도 바꿀 수 있어요).</div>
   </div>
 </div>
 <div class="sjlv-screen" data-screen="saving">
@@ -1228,6 +1247,8 @@ function buildQuery(limit){
   if (course) params.push(CONF.pCourse + '=' + encodeURIComponent(course));
   var shareEl = el('share');
   params.push(CONF.pShare + '=' + (shareEl && shareEl.checked ? '1' : '0'));
+  var publicEl = el('public');
+  params.push(CONF.pPublic + '=' + (publicEl && publicEl.checked ? '1' : '0'));
   return params.join('&');
 }
 function save(){
@@ -1567,6 +1588,7 @@ def panel_html(user: dict, nonce: int) -> str:
         "pPrefix": PARAM_PREFIX,
         "pCourse": PARAM_COURSE,
         "pShare": PARAM_SHARE,
+        "pPublic": PARAM_PUBLIC,
     }
     return (_PANEL_HTML
             .replace("__CONF__", json.dumps(conf, ensure_ascii=False))
@@ -1605,7 +1627,7 @@ def handle_return(user: dict) -> bool:
     """URL에 실려 돌아온 실시간 측정 결과를 저장하고 러닝 화면으로 보낸다.
 
     새로고침·다른 앱에서 돌아왔을 때 app.py가 가장 먼저 부른다(페이지와 무관하게 처리).
-    한 번 처리하면 URL의 측정 값(lrn·lr0..·lrc·lrs)을 지워 같은 기록이 두 번 저장되지 않게 한다.
+    한 번 처리하면 URL의 측정 값(lrn·lr0..·lrc·lrs·lrp)을 지워 같은 기록이 두 번 저장되지 않게 한다.
     """
     try:
         params = st.query_params

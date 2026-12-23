@@ -1,4 +1,10 @@
 # -*- coding: utf-8 -*-
+# 2026-12-24: RunEveryDay v3.2.5 — 실시간 측정 지도 공개 선택 · 피드 배지/거리 표시 수정 · 피드 우선 개편 · 관리자 공개 토글
+#   · 실시간 측정 완료 화면에 '🌍 지도에 경로 공개' 체크(기본 켜짐) → lrp 쿼리로 저장(share_public)
+#   · 피드 카드 배지: 실제 public이 True일 때만 '🗺️ 지도 공개', 아니면 '🔒 경로 비공개'
+#   · fmt_km을 최대 소수 둘째 자리까지(12.25 → '12.25', 12.2 → '12.2', 5.0 → '5.0')
+#   · 🏃 러닝 화면은 ⚡ 피드 탭이 첫 탭(기본 열림), 홈에 ⚡ 피드 미리보기 + '전체 피드 보기' 버튼, 상단에 '⚡ 피드' 바로가기
+#   · 관리자 기록 수정에서 🌍 지도에 경로 공개(public) 토글
 # 2026-12-18: RunEveryDay v3.2.4 — 실내 · 러닝머신(트레드밀) 기록 옵션
 #   · 기록 등록 화면에 러닝 유형 선택(🏃 야외 러닝 / 🏠 실내 · 러닝머신)
 #   · 실내는 GPS·GPX 없이 거리·시간·날짜·메모(+선택 계기판 사진)로 저장, run_type 필드 추가
@@ -33,7 +39,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.2.4"
+APP_VERSION = "3.2.5"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"

@@ -109,9 +109,14 @@ def to_int(value, default: Optional[int] = None) -> Optional[int]:
 
 
 def fmt_km(km) -> str:
-    """12.0 -> '12.0', 12.34 -> '12.3' (소수 1자리, 0이면 '0.0')"""
+    """거리 표시 — 최대 소수 둘째 자리까지 깔끔하게(둘째 자리가 0이면 첫째 자리까지만).
+
+    v3.2.5: 12.25km가 ‘12.2’로 잘려 보이던 문제를 고쳤다.
+      5.0 -> '5.0', 12.2 -> '12.2', 12.25 -> '12.25', 12.20 -> '12.2', 0/None -> '0.0'
+    """
     v = to_float(km, 0.0) or 0.0
-    return f"{v:.1f}"
+    s = f"{v:.2f}"
+    return s[:-1] if s.endswith("0") else s
 
 
 def fmt_km_trim(km) -> str:

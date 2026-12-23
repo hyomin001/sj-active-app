@@ -102,6 +102,7 @@ def _course_actions(user: dict, course: dict, entry_id: str):
     with c2:
         if st.button("🏃 이 코스 도전하기", key=f"cdo_{cid}", use_container_width=True):
             st.session_state["preset_course"] = course.get("name")
+            st.session_state["runs_open_tab"] = "record"
             st.session_state["page"] = "runs"
             st.session_state["course_done_name"] = course.get("name")
             st.rerun()
@@ -170,6 +171,7 @@ def _run_list(user: dict, runs: list, entries: list) -> None:
             if run.get("course"):
                 if st.button("🏃 이 코스로 기록", key=f"rdo_{rid}", use_container_width=True):
                     st.session_state["preset_course"] = run.get("course")
+                    st.session_state["runs_open_tab"] = "record"
                     st.session_state["page"] = "runs"
                     st.rerun()
         if focus == entry_id:
@@ -200,6 +202,7 @@ def _pin_courses(province: str, query: str) -> None:
 </div>""")
             if st.button(f"🏃 {course['name']}로 기록", key=f"pin_{course['id']}", use_container_width=True):
                 st.session_state["preset_course"] = course["name"]
+                st.session_state["runs_open_tab"] = "record"
                 st.session_state["page"] = "runs"
                 st.rerun()
 
@@ -316,6 +319,7 @@ def _share_tab(user: dict):
         with c1:
             if st.button("🏃 도전", key=f"myc_do_{course['_id']}", use_container_width=True):
                 st.session_state["preset_course"] = course.get("name")
+                st.session_state["runs_open_tab"] = "record"
                 st.session_state["page"] = "runs"
                 st.rerun()
         with c2:

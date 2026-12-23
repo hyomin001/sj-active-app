@@ -194,6 +194,10 @@ def _nav(user: dict):
                 if st.button(f"{icon}\n{label}" if False else f"{icon} {label}",
                              key=f"nav_{key}", use_container_width=True,
                              type="primary" if current == key else "secondary"):
+                    if key == "runs":
+                        # v3.2.5 — 하단 내비 '🏃 러닝'은 ⚡ 피드 탭으로 열린다
+                        st.session_state["runs_open_tab"] = "feed"
+                        st.session_state.pop("preset_course", None)
                     st.session_state["page"] = key
                     st.rerun()
 
@@ -310,17 +314,27 @@ def main():
     if upcoming_marathons:
         ui.md(ui.dday_ticker([logic.marathon_line(m) for m in upcoming_marathons]))
 
-    # ---- 도움말 (처음 온 동료도 바로 쓸 수 있게 항상 보이는 버튼) ----
+    # ---- 도움말 · ⚡ 피드 · 대회 일정 바로가기 (처음 온 동료도 바로 쓸 수 있게 항상 보이는 버튼) ----
+    # v3.2.5 — ‘⚡ 피드’ 바로가기를 맨 앞에 두어 어느 화면에서든한 번에 러닝 피드로 갈 수 있게
     help_open = bool(st.session_state.get("help_open"))
-    hc1, hc2 = st.columns(2)
+    cur_page = st.session_state.get("page", "home")
+    hc1, hc2, hc3 = st.columns(3)
     with hc1:
-        if st.button("✕ 도움말 닫기" if help_open else "❓ 도움말", key="help_toggle",
-                     use_container_width=True, type="primary" if help_open else "secondary"):
-            st.session_state["help_open"] = not help_open
+        if st.button("⚡ 피드", key="top_feed_go", use_container_width=True,
+                     type="primary" if cur_page == "runs" else "secondary",
+                     help="다른 러너들의 최근 러닝 기록을 보고 🔥응원 · 댓글을 남겨요"):
+            st.session_state["runs_open_tab"] = "feed"
+            st.session_state.pop("preset_course", None)
+            st.session_state["page"] = "runs"
             st.rerun()
     with hc2:
         if st.button("🏁 대회 일정", key="top_marathon_go", use_container_width=True):
             st.session_state["page"] = "events"
+            st.rerun()
+    with hc3:
+        if st.button("✕ 도움말 닫기" if help_open else "❓ 도움말", key="help_toggle",
+                     use_container_width=True, type="secondary"):
+            st.session_state["help_open"] = not help_open
             st.rerun()
 
     if help_open:
@@ -329,6 +343,7 @@ def main():
         with go1:
             if st.button("🏃 러닝 기록하러 가기", key="help_go_runs", use_container_width=True):
                 st.session_state["help_open"] = False
+                st.session_state["runs_open_tab"] = "record"
                 st.session_state["page"] = "runs"
                 st.rerun()
             if st.button("🤖 AI 코치 보기", key="help_go_coach", use_container_width=True):

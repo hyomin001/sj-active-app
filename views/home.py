@@ -138,6 +138,7 @@ def render(user: dict):
                 st.rerun()
     with c2:
         if st.button("🏃 러닝 기록하기", key="home_run", use_container_width=True):
+            st.session_state["runs_open_tab"] = "record"
             st.session_state["page"] = "runs"
             st.rerun()
 
@@ -184,8 +185,12 @@ def render(user: dict):
         ui.md(ui.empty_action("👟", "아직 기록이 한 건도 없어요.",
                               "1km라도 좋아요. 첫 기록을 남기면 EXP와 '첫 발걸음' 뱃지가 바로 붙어요."))
         if st.button("🏃 첫 기록 올리기", key="home_first_run", type="primary", use_container_width=True):
+            st.session_state["runs_open_tab"] = "record"
             st.session_state["page"] = "runs"
             st.rerun()
+
+    # ---- ⚡ 러닝 피드 미리보기 (v3.2.5) — 다른 러너들의 최근 기록을 홈에서 먼저 본다 ----
+    _feed_preview(user)
 
     # ---- 전체 합산 챌린지 ----
     cp = summary["challenge_progress"]
@@ -302,14 +307,33 @@ def render(user: dict):
 </div>
 """)
 
-    # ---- 최근 활동 ----
-    feed = db.recent_activity(limit=6)
-    if feed:
-        ui.md(ui.section("⚡ 최근 활동", ""))
-        rows = []
-        for f in feed:
-            icon = {"run": "🏃", "event": "📅"}.get(f["type"], "•")
-            rows.append(f"""<div class="sj-li">{ui.avatar(f['nickname'])}
-<div style="flex:1;min-width:0"><div class="t">{ui.esc(f['nickname'])}</div>
-<div class="m">{icon} {ui.esc(f['text'])} · {f['date']}</div></div></div>""")
-        ui.md(f'<div class="sj-list">{"".join(rows)}</div>')
+
+def _feed_preview(user: dict, limit: int = 4):
+    """⚡ 러닝 피드 미리보기 — 최근 기록 3~4건 + ‘⚡ 전체 피드 보기 →’ 버튼."""
+    uid = user["id"]
+    ui.md(ui.section("⚡ 러닝 피드", "다른 러너들의 최근 러닝 기록 · 🔥 응원과 💬 댓글로 함께 달려요",
+                     right='<span class="sj-chip volt">LIVE</span>'))
+    if st.button("⚡ 전체 피드 보기 →", key="home_feed_go", type="primary", use_container_width=True,
+                 help="전체 러닝 피드에서 🔥응원 · 💬 댓글을 남기고 경로 지도도 볼 수 있어요"):
+        st.session_state["runs_open_tab"] = "feed"
+        st.session_state.pop("preset_course", None)
+        st.session_state["page"] = "runs"
+        st.rerun()
+    runs = db.feed_runs(limit=limit)
+    if not runs:
+        ui.md(ui.empty("⚡", "아직 피드가 비어 있어요. 첫 기록의 주인공이 되어보세요!"))
+        return
+    ids = [str(r["_id"]) for r in runs]
+    cheers = db.run_cheer_counts(ids)
+    comments = db.run_comment_counts(ids)
+    my_cheers = db.run_cheers_by(ids, uid)
+    for run in runs:
+        rid = str(run["_id"])
+        type_info = coach.classify_run(run.get("distance_km"), run.get("pace_sec"),
+                                       run.get("duration_sec"))
+        points = db.route_points_of(run)
+        ui.md(ui.run_feed_card(run, cheers.get(rid, 0), comments.get(rid, 0), rid in my_cheers,
+                               is_me=str(run.get("user_id")) == uid, type_info=type_info,
+                               has_route=bool(points)))
+    st.caption("응원(🔥)과 댓글(💬)은 ⚡ 전체 피드에서 남길 수 있어요 — 피드 카드의 버튼을 눌러 보세요.")
+

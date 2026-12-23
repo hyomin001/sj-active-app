@@ -28,7 +28,12 @@ def test_pace_and_time_format():
 
 
 def test_km_format():
-    assert logic.fmt_km(12.345) == "12.3"
+    # v3.2.5 — 최대 소수 둘째 자리까지 표시(이전 %.1f 고정 포맷에서 바뀜)
+    assert logic.fmt_km(12.345) == "12.35"
+    assert logic.fmt_km(12.25) == "12.25"
+    assert logic.fmt_km(12.2) == "12.2"
+    assert logic.fmt_km(5.0) == "5.0"
+    assert logic.fmt_km(12.20) == "12.2"
     assert logic.fmt_km(None) == "0.0"
     assert logic.fmt_km_trim(10.0) == "10"
     assert logic.fmt_km_trim(10.5) == "10.5"

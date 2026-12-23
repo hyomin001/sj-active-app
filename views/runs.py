@@ -383,6 +383,8 @@ def _record_form(user: dict):
         st.session_state.pop("gpx_info", None)
         st.session_state.pop("gpx_fill", None)
         st.session_state.pop("preset_course", None)
+        # v3.2.5 — 저장하면 ⚡ 피드 탭으로 넘어가 방금 남긴 기록을 배지와 함께 바로 보여 준다
+        st.session_state["runs_open_tab"] = "feed"
         if proof_raw:
             st.session_state["proof_photo_nonce"] = proof_nonce + 1
         st.rerun()
@@ -442,6 +444,7 @@ def _feed_tab(user: dict):
             elif run.get("course"):
                 if st.button("🏃 이 코스 도전", key=f"feed_do_{rid}", use_container_width=True):
                     st.session_state["preset_course"] = run.get("course")
+                    st.session_state["runs_open_tab"] = "record"
                     st.session_state["page"] = "runs"
                     st.rerun()
         with c4:
@@ -516,7 +519,7 @@ def render(user: dict):
                    for r in db.my_runs(uid, limit=300) if logic.in_month(r["date"]))
     streak = db.compute_user_stats(db.user_profile(uid) or user)["current_streak"]
 
-    ui.md(ui.hero("RUN LOG", "러닝 기록", "기록하면 AI 코치 피드백 + EXP·포인트가 바로 붙어요",
+    ui.md(ui.hero("RUN FEED", "러닝 · ⚡ 피드", "다른 러너 기록을 보고 🔥응원하고, 내 기록도 바로 남겨보세요",
                         right=f'<span class="sj-chip volt">이번 달 {logic.fmt_km(month_km)}km</span>'))
     ui.md(ui.stats([
         ("누적 거리", f'{logic.fmt_km(totals["total_km"])}<span style="font-size:12px"> km</span>', f'{totals["run_count"]}회'),
@@ -528,24 +531,32 @@ def render(user: dict):
     _live_run_section(user)
 
     feats = db.get_features()
-    labels = ["➕ 기록"]
-    if feats.get("ranking", True):
-        labels.append("🏆 랭킹")
+
+    # v3.2.5 — 러닝 화면은 ⚡ 피드가 첫 탭(기본 열림).
+    # '러닝 기록하기' 버튼·코스 도전·저장 직후에는 ➕ 기록 탭이 먼저 열리도록 순서를 바꿔 준다.
+    pref = st.session_state.pop("runs_open_tab", None)
+    if pref:
+        st.session_state["runs_tab_pref"] = pref
+    pref = st.session_state.get("runs_tab_pref") or "feed"
+    want_record = (pref == "record") or bool(st.session_state.get("preset_course"))
+
+    RECORD_LABEL, FEED_LABEL, RANK_LABEL = "➕ 기록", "⚡ 피드", "🏆 랭킹"
+    MINE_LABEL, HEAT_LABEL = "🃏 러닝 카드", "🔥 히트맵"
+    labels: list[str] = []
     if feats.get("feed", True):
-        labels.append("⚡ 피드")
-    labels += ["🃏 러닝 카드", "🔥 히트맵"]
-    tabs = st.tabs(labels)
-    tab_log = tabs[0]
-    idx = 1
-    tab_rank = None
-    tab_feed = None
+        labels.append(FEED_LABEL)
+    labels.append(RECORD_LABEL)
     if feats.get("ranking", True):
-        tab_rank = tabs[idx]
-        idx += 1
-    if feats.get("feed", True):
-        tab_feed = tabs[idx]
-        idx += 1
-    tab_mine, tab_heat = tabs[idx], tabs[idx + 1]
+        labels.append(RANK_LABEL)
+    labels += [MINE_LABEL, HEAT_LABEL]
+    if want_record:
+        labels.remove(RECORD_LABEL)
+        labels.insert(0, RECORD_LABEL)
+    by_label = dict(zip(labels, st.tabs(labels)))
+    tab_log = by_label[RECORD_LABEL]
+    tab_rank = by_label.get(RANK_LABEL)
+    tab_feed = by_label.get(FEED_LABEL)
+    tab_mine, tab_heat = by_label[MINE_LABEL], by_label[HEAT_LABEL]
     with tab_log:
         _record_form(user)
 

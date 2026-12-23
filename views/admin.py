@@ -3,7 +3,7 @@
 import streamlit as st
 
 from utils import db, logic, ui
-from utils.constants import DEFAULT_INVITE_CODE
+from utils.constants import DEFAULT_INVITE_CODE, is_treadmill
 from utils.flash import flash
 
 
@@ -61,7 +61,7 @@ def _members(user: dict):
 def _runs(user: dict):
     ui.md(ui.section("🏃 운동 기록 관리", "모든 회원 기록 검색 · 수정 · 삭제"))
     st.caption("수정하면 페이스가 다시 계산되고, 바뀐 거리에 맞춰 받은 EXP·포인트가 재정산돼요. "
-               "삭제하면 그 기록으로 받은 EXP·포인트를 회수합니다.")
+               "삭제하면 그 기록으로 받은 EXP·포인트를 회수합니다. 지도 공개(public)는 기록 수정에서 바로 바꿀 수 있어요.")
     c1, c2 = st.columns([2, 1])
     with c1:
         keyword = st.text_input("검색", placeholder="닉네임 · 아이디 · 코스 · 메모",
@@ -104,12 +104,21 @@ def _runs(user: dict):
                                         key=f"rs_{rid}")
                 new_course = st.text_input("코스", value=r.get("course") or "", key=f"rc_{rid}")
                 new_memo = st.text_input("메모", value=r.get("memo") or "", key=f"rmemo_{rid}")
+                # v3.2.5 — 관리자도 기록의 지도 공개(public)를 켜고 끌 수 있다
+                indoor = is_treadmill(r)
+                new_public = st.checkbox(
+                    "🌍 지도에 경로 공개", value=bool(r.get("public")) and not indoor,
+                    key=f"rpub_{rid}", disabled=indoor,
+                    help="켜면 🗺️ 코스 → 🏃 러너들의 GPX 기록에 이 기록의 경로가 올라가요(경로가 있는 야외 기록만).")
+                if indoor:
+                    st.caption("🏠 실내 · 러닝머신 기록은 지도에 공개할 수 없어요.")
                 if st.form_submit_button("수정 저장", type="primary", use_container_width=True):
                     with st.spinner("기록을 수정하고 EXP를 재정산하고 있어요..."):
                         ok, msg = db.admin_update_run(
                             rid, user, distance_km=new_km,
                             duration_sec=logic.parse_hms(new_h, new_m, new_s),
-                            new_date=new_date.isoformat(), course=new_course, memo=new_memo)
+                            new_date=new_date.isoformat(), course=new_course, memo=new_memo,
+                            public=new_public)
                     flash(msg, "success" if ok else "error")
                     if ok:
                         st.rerun()
