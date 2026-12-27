@@ -11,7 +11,7 @@ import html
 
 import streamlit as st
 
-from utils import loading, logic
+from utils import loading, logic, treadmill
 from utils.constants import TREADMILL_BADGE, area_label, is_treadmill
 
 VOLT = "#B6FF3B"
@@ -1001,6 +1001,69 @@ def _chip(text: str, cls: str = "") -> str:
     return f'<span class="sj-chip {cls}">{text}</span>'
 
 
+# ============================================================
+# 러닝머신 구간·인터벌 상세 기록 (v3.3.0)
+# ============================================================
+def _speed_txt(value) -> str:
+    try:
+        v = float(value or 0)
+    except (TypeError, ValueError):
+        return "0"
+    s = f"{v:.2f}".rstrip("0").rstrip(".")
+    return s or "0"
+
+
+def treadmill_summary_chips(stats: dict, compact: bool = False) -> str:
+    """구간 통계 배지 — 총 시간 · 계산 거리 · 평균 속도 · 평균 페이스 · 최고 속도."""
+    if not stats or not stats.get("has_segments"):
+        return ""
+    chips = [
+        _chip(f"🕒 총 시간 {treadmill.fmt_clock(stats.get('total_sec'))}", "volt"),
+        _chip(f"📏 계산 거리 {stats.get('total_km', 0):.2f}km", "cyan"),
+    ]
+    if not compact:
+        chips.append(_chip(f"🏃 평균 속도 {stats.get('avg_speed_kmh', 0):.2f}km/h"))
+    chips.append(_chip(f"⏱ 평균 페이스 {treadmill.fmt_pace(stats.get('avg_pace_sec'))}/km"))
+    chips.append(_chip(f"🔥 최고 {_speed_txt(stats.get('max_speed_kmh'))}km/h", "gold"))
+    if stats.get("has_interval"):
+        chips.append(_chip(f"⚡ 인터벌 {int(stats.get('high_segments') or 0)}구간", "coral"))
+    return "".join(chips)
+
+
+def treadmill_block(rows, compact: bool = False, width: int = 420, height: int = 210,
+                    show_chips: bool = True) -> str:
+    """구간 목록 → 배지 + 압축 요약 + 속도 프로파일 SVG. 구간이 없으면 빈 문자열."""
+    segs = treadmill.expand_segments(rows)
+    stats = treadmill.segment_stats(segs, expanded=False)
+    if not segs or not stats.get("has_segments"):
+        return ""
+    summary = treadmill.compress_summary(segs, expanded=False)
+    svg = treadmill.profile_svg(segs, width=width, height=height, compact=compact, expanded=False)
+    chips = treadmill_summary_chips(stats, compact=compact) if show_chips else ""
+    chips_html = (f'<div style="display:flex;gap:5px;flex-wrap:wrap;margin-bottom:6px">{chips}</div>'
+                  if chips else "")
+    sum_html = (f'<div style="font-size:11.5px;color:#C9D3CD;margin:4px 0 7px;line-height:1.5">'
+                f'🧩 {esc(summary)}</div>') if summary else ""
+    return f"{chips_html}{sum_html}{svg}"
+
+
+def treadmill_summary_card(rows, compact: bool = False, width: int = 420,
+                           height: int = 210, title: str = "🧩 러닝머신 구간 · 인터벌") -> str:
+    """구간·인터벌 상세 기록 카드 — 기록·수정 화면과 저장 직후 결과에 쓴다."""
+    body = treadmill_block(rows, compact=compact, width=width, height=height)
+    if not body:
+        return ""
+    return f"""
+<div class="sj-card" style="border-color:rgba(56,225,255,.3);background:linear-gradient(135deg,rgba(56,225,255,.07),rgba(19,26,30,.96))">
+  <div class="sj-row" style="margin-bottom:6px;gap:6px">
+    <div style="font-weight:900;font-size:13.5px;flex:1;min-width:0">{esc(title)}</div>
+    <span class="sj-chip cyan" style="flex:0 0 auto;white-space:nowrap">속도 프로파일</span>
+  </div>
+  {body}
+</div>
+"""
+
+
 def indoor_guidance_card() -> str:
     """실내 · 러닝머신 기록 선택 시 보여 주는 안내 카드(GPS·GPX 없이 기록)."""
     return f"""
@@ -1025,6 +1088,12 @@ def indoor_run_banner(run: dict) -> str:
     """저장 직후·카드 주변에 보여 주는 실내 · 러닝머신 기록 배너(지도 대신)."""
     run = run or {}
     photo = " · 📷 계기판 인증 사진" if run.get("has_proof_photo") else ""
+    segs = treadmill.segments_of(run)
+    seg_html = ""
+    if segs:
+        # v3.3.0 — 구간·인터벌 상세 기록이 있으면 요약 배지와 속도 프로파일 그래프를 함께 보여 준다
+        seg_html = ('<div style="margin-top:10px;padding-top:10px;border-top:1px dashed rgba(255,255,255,.12)">'
+                    + treadmill_block(segs, compact=True, width=420, height=160) + '</div>')
     return f"""
 <div class="sj-card" style="border-color:rgba(255,201,58,.4);background:linear-gradient(135deg,rgba(255,201,58,.10),rgba(19,26,30,.96))">
   <div class="sj-row">
@@ -1032,6 +1101,7 @@ def indoor_run_banner(run: dict) -> str:
     <span class="sj-chip gold">GPS·GPX 없음{photo}</span>
   </div>
   <div class="sj-muted" style="font-size:12px;margin-top:4px">러닝머신 계기판의 거리·시간으로 기록했어요. 지도 경로는 없고, 피드·랭킹·통계에는 같은 러닝 기록으로 반영돼요.</div>
+  {seg_html}
 </div>
 """
 
@@ -1070,6 +1140,13 @@ def run_feed_card(run: dict, cheer_count: int = 0, comment_count: int = 0, cheer
     if elev and not indoor:
         badges.append(_chip(f"⛰ +{int(elev)}m"))
     memo_html = f'<div style="font-size:12.5px;color:#C9D3CD;margin-top:7px">{memo}</div>' if memo else ""
+    seg_html = ""
+    if indoor:
+        segs = treadmill.segments_of(run)
+        if segs:
+            # v3.3.0 — 러닝머신 구간·인터벌 요약 + 속도 프로파일 그래프 (구간 없는 기존 기록은 그대로)
+            seg_html = ('<div style="margin-top:9px;padding-top:9px;border-top:1px dashed rgba(255,255,255,.1)">'
+                        + treadmill_block(segs, compact=True, width=420, height=150) + '</div>')
     me_chip = _chip("내 기록", "volt") if is_me else ""
     heart = "🔥" if cheered else "🤍"
     return f"""
@@ -1088,6 +1165,7 @@ def run_feed_card(run: dict, cheer_count: int = 0, comment_count: int = 0, cheer
     </div>
   </div>
   {memo_html}
+  {seg_html}
   <div class="sj-row" style="margin-top:9px">
     <div style="display:flex;gap:5px;flex-wrap:wrap">{''.join(badges)}</div>
     <div style="display:flex;gap:6px;font-size:11.5px;color:#9FB0A5">

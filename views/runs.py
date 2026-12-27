@@ -2,9 +2,10 @@
 """러닝 기록 · GPX 지도 · AI 코치 즉시 피드백 · 전체 러닝 피드 · 랭킹 · 러닝 카드 · 히트맵."""
 import datetime as dt
 
+import pandas as pd
 import streamlit as st
 
-from utils import card, coach, db, gpx, liverun, logic, mapview, ui
+from utils import card, coach, db, gpx, liverun, logic, mapview, treadmill, ui
 from utils.constants import (
     CHEER_EMOJIS,
     COURSES,
@@ -85,6 +86,202 @@ def _rank_block(rows: list, value_key: str, uid: str, suffix: str = "km", pace: 
         st.caption(f'내 순위: {mine["rank"]}위')
 
 
+# ---------------------------------------------------------------- 🧩 러닝머신 구간·인터벌 상세 기록 (v3.3.0)
+TM_QUICK_HINT = ("예: 4로 1분 4.5로 1분 5로 1분 5.5로 1분 6으로 1분 웜업하고 그 이후 6으로 2분 걷고 "
+                 "11로 1분 6으로 2분 걷기 3회 반복 12로 13분 뛰고 15로 1분 뛰고 3분 걷기")
+TM_MODE_QUICK = "✍️ 한 줄로 빠른 입력"
+TM_MODE_TABLE = "📋 구간표 직접 편집"
+
+
+def _tm_flat_row(seg: dict) -> dict:
+    """펼쳐진 구간 dict → 구간표 행(repeat=1 포함)."""
+    seg = seg or {}
+    return {
+        "label": treadmill.clean_label(seg.get("label")),
+        "speed_kmh": seg.get("speed_kmh"),
+        "duration_min": seg.get("duration_min"),
+        "incline_pct": seg.get("incline_pct"),
+        "repeat": 1,
+    }
+
+
+def _tm_flat_rows(segs) -> list[dict]:
+    return [_tm_flat_row(s) for s in (segs or []) if isinstance(s, dict)]
+
+
+def _tm_nan_to_none(value):
+    if value is None:
+        return None
+    try:
+        if pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _tm_rows_to_df(rows):
+    """구간 행 목록 → data_editor용 DataFrame."""
+    records = []
+    for r in rows or []:
+        r = r or {}
+        records.append({
+            treadmill.COL_LABEL: str(r.get("label") or ""),
+            treadmill.COL_SPEED: float(r["speed_kmh"]) if r.get("speed_kmh") is not None else None,
+            treadmill.COL_MIN: float(r["duration_min"]) if r.get("duration_min") is not None else None,
+            treadmill.COL_INCLINE: float(r["incline_pct"]) if r.get("incline_pct") is not None else None,
+            treadmill.COL_REPEAT: int(r.get("repeat") or 1),
+        })
+    if not records:
+        return pd.DataFrame({
+            treadmill.COL_LABEL: pd.Series(dtype="object"),
+            treadmill.COL_SPEED: pd.Series(dtype="float64"),
+            treadmill.COL_MIN: pd.Series(dtype="float64"),
+            treadmill.COL_INCLINE: pd.Series(dtype="float64"),
+            treadmill.COL_REPEAT: pd.Series(dtype="int64"),
+        })
+    return pd.DataFrame(records, columns=treadmill.EDITOR_COLUMNS)
+
+
+def _tm_df_to_rows(df) -> list[dict]:
+    """data_editor 결과 DataFrame → 구간 행 목록(빈 줄은 버림)."""
+    if df is None:
+        return []
+    try:
+        records = df.to_dict("records")
+    except Exception:
+        records = [r for r in df if isinstance(r, dict)] if hasattr(df, "__iter__") else []
+    rows = []
+    for rec in records:
+        label_raw = rec.get(treadmill.COL_LABEL)
+        label = "" if _tm_nan_to_none(label_raw) is None and not isinstance(label_raw, str) \
+            else str(label_raw or "").strip()
+        speed = _tm_nan_to_none(rec.get(treadmill.COL_SPEED))
+        dur = _tm_nan_to_none(rec.get(treadmill.COL_MIN))
+        inc = _tm_nan_to_none(rec.get(treadmill.COL_INCLINE))
+        rep_raw = _tm_nan_to_none(rec.get(treadmill.COL_REPEAT))
+        rep = max(1, min(treadmill.MAX_REPEAT, int(round(rep_raw)))) if rep_raw else 1
+        if not label and speed is None and dur is None and inc is None:
+            continue
+        rows.append({"label": label[:treadmill.LABEL_MAX_LEN], "speed_kmh": speed,
+                     "duration_min": dur, "incline_pct": inc, "repeat": rep})
+    return rows
+
+
+def _treadmill_segment_builder(prefix: str, initial_rows=None, show_apply: bool = False) -> list[dict]:
+    """🧩 러닝머신 구간·인터벌 입력 UI(기록·수정 화면 공용).
+
+    · ✍️ 한 줄로 빠른 입력 → [구간으로 변환] → 구간표·요약·그래프 즉시 갱신
+    · 📋 구간표 직접 편집 → st.data_editor (+구간 추가 / 인터벌 세트×3 / 초기화)
+    · 실시간 요약 배지 + 속도 프로파일 SVG, show_apply면 [📏 거리·시간 칸에 적용]
+    반환: 현재 입력된 구간 행 목록(repeat 포함)
+    """
+    rows_key = f"{prefix}_rows"
+    nonce_key = f"{prefix}_editor_nonce"
+    mode_key = f"{prefix}_mode"
+    notices_key = f"{prefix}_notices"
+    if rows_key not in st.session_state:
+        st.session_state[rows_key] = [dict(r) for r in (initial_rows or [])]
+    if nonce_key not in st.session_state:
+        st.session_state[nonce_key] = 0
+
+    mode = st.radio("구간 입력 방법", [TM_MODE_QUICK, TM_MODE_TABLE], horizontal=True,
+                    key=mode_key, label_visibility="collapsed")
+    quick = str(mode).startswith("✍️")
+
+    if quick:
+        st.text_area("러닝머신 운동 한 줄 적기", key=f"{prefix}_text", height=120,
+                     placeholder=TM_QUICK_HINT, label_visibility="collapsed",
+                     help="한국어 문장이나 '4 1분, (11 1분 + 6 2분)x3, 12 13분' 같은 수식으로 적어도 돼요.")
+        c1, c2 = st.columns([1.4, 1])
+        with c1:
+            parse_clicked = st.button("✨ 구간으로 변환", key=f"{prefix}_parse", type="primary",
+                                      use_container_width=True)
+        with c2:
+            if st.button("🧹 초기화", key=f"{prefix}_quick_clear", use_container_width=True):
+                st.session_state[rows_key] = []
+                st.session_state[notices_key] = []
+                st.session_state[nonce_key] = int(st.session_state[nonce_key]) + 1
+                st.rerun()
+        if parse_clicked:
+            res = treadmill.parse_treadmill_text(st.session_state.get(f"{prefix}_text", ""))
+            st.session_state[notices_key] = list(res.get("warnings") or []) + list(res.get("errors") or [])
+            st.session_state[rows_key] = _tm_flat_rows(res.get("segments") or [])
+            st.session_state[nonce_key] = int(st.session_state[nonce_key]) + 1
+            st.rerun()
+    else:
+        df = _tm_rows_to_df(st.session_state.get(rows_key) or [])
+        edited = st.data_editor(
+            df, key=f"{prefix}_editor_{st.session_state[nonce_key]}", num_rows="dynamic",
+            hide_index=True, use_container_width=True,
+            column_config={
+                treadmill.COL_LABEL: st.column_config.TextColumn(
+                    "구간", max_chars=treadmill.LABEL_MAX_LEN, width="small",
+                    help="예: 웜업 · 질주 · 회복 · 지속 · 쿨다운"),
+                treadmill.COL_SPEED: st.column_config.NumberColumn(
+                    "속도(km/h)", min_value=0.0, max_value=60.0, step=0.5, format="%.1f", width="small"),
+                treadmill.COL_MIN: st.column_config.NumberColumn(
+                    "시간(분)", min_value=0.0, max_value=120.0, step=0.5, format="%.1f", width="small"),
+                treadmill.COL_INCLINE: st.column_config.NumberColumn(
+                    "경사도(%)", min_value=-15.0, max_value=30.0, step=0.5, format="%.1f", width="small"),
+                treadmill.COL_REPEAT: st.column_config.NumberColumn(
+                    "반복", min_value=1, max_value=treadmill.MAX_REPEAT, step=1, width="small",
+                    help="연속으로 같은 반복 횟수를 가진 구간들이 한 세트가 돼요 (예: 11×1분·6×2분 둘 다 3 → 그 세트를 3회 반복)"),
+            },
+        )
+        new_rows = _tm_df_to_rows(edited)
+        old_rows = list(st.session_state.get(rows_key) or [])
+        if new_rows != old_rows:
+            st.session_state[rows_key] = new_rows
+        b1, b2, b3 = st.columns(3)
+        with b1:
+            if st.button("➕ 구간 추가", key=f"{prefix}_add", use_container_width=True):
+                st.session_state[rows_key] = list(st.session_state.get(rows_key) or []) + [
+                    {"label": "", "speed_kmh": 6.0, "duration_min": 1.0, "incline_pct": None, "repeat": 1}]
+                st.session_state[nonce_key] = int(st.session_state[nonce_key]) + 1
+                st.rerun()
+        with b2:
+            if st.button("➕ 인터벌 세트(×3)", key=f"{prefix}_interval", use_container_width=True):
+                st.session_state[rows_key] = list(st.session_state.get(rows_key) or []) + [
+                    {"label": "질주", "speed_kmh": 11.0, "duration_min": 1.0, "incline_pct": None, "repeat": 3},
+                    {"label": "회복", "speed_kmh": 6.0, "duration_min": 2.0, "incline_pct": None, "repeat": 3},
+                ]
+                st.session_state[nonce_key] = int(st.session_state[nonce_key]) + 1
+                st.rerun()
+        with b3:
+            if st.button("🧹 초기화", key=f"{prefix}_table_clear", use_container_width=True):
+                st.session_state[rows_key] = []
+                st.session_state[notices_key] = []
+                st.session_state[nonce_key] = int(st.session_state[nonce_key]) + 1
+                st.rerun()
+
+    rows = list(st.session_state.get(rows_key) or [])
+    for notice in (st.session_state.get(notices_key) or []):
+        st.warning(notice)
+    if rows:
+        segs = treadmill.expand_segments(rows)
+        stats = treadmill.segment_stats(segs, expanded=False)
+        ui.md(ui.treadmill_summary_card(segs))
+        if stats["errors"]:
+            for err in stats["errors"][:4]:
+                st.error(err)
+        elif show_apply:
+            if st.button("📏 거리·시간 칸에 적용", key=f"{prefix}_apply", use_container_width=True):
+                sec = int(stats["total_sec"])
+                st.session_state["run_dist"] = round(min(200.0, max(0.1, stats["total_km"])), 2)
+                st.session_state["run_h"] = min(23, sec // 3600)
+                st.session_state["run_m"] = (sec % 3600) // 60
+                st.session_state["run_s"] = sec % 60
+                st.session_state["tm_applied_note"] = (
+                    f"아래 거리·시간 칸을 구간 합계(계산 거리 {stats['total_km']:.2f}km · "
+                    f"{treadmill.fmt_clock(sec)})로 채웠어요. 계기판 실제 거리가 다르면 그대로 덮어써도 돼요.")
+                st.rerun()
+    return rows
+
+
 # ---------------------------------------------------------------- 내 기록 수정·삭제
 def _edit_time_of(run: dict) -> dt.time:
     """기록에 저장된 출발 시각('19:30') → time. 값이 이상하면 19:00."""
@@ -112,6 +309,18 @@ def _run_edit_form(user: dict, run: dict, key_prefix: str) -> bool:
     cur_type = run_type_of(run)
     cur_type_label = run_type_label(cur_type)
     type_index = RUN_TYPE_OPTIONS.index(cur_type_label) if cur_type_label in RUN_TYPE_OPTIONS else 0
+    # v3.3.0 — 저장된 러닝머신 구간·인터벌(있으면 보여주고 고치거나 지울 수 있게)
+    cur_indoor = cur_type == RUN_TYPE_TREADMILL
+    cur_segs = treadmill.segments_of(run) if cur_indoor else []
+    orig_rows = _tm_flat_rows(cur_segs)
+    seg_prefix = f"tme_{rid}"
+    if cur_indoor:
+        if cur_segs:
+            ui.md(ui.treadmill_summary_card(cur_segs, compact=True, height=150,
+                                            title="🧩 저장된 러닝머신 구간 · 인터벌"))
+        # 내 기록 목록의 월별 expander 안에서도 열리므로 st.expander를 중첩하지 않고 바로 그린다
+        st.caption("🧩 구간·인터벌 상세 기록 — 아래에서 고치거나 비울 수 있어요(저장을 눌러야 반영돼요).")
+        _treadmill_segment_builder(seg_prefix, initial_rows=orig_rows, show_apply=False)
     with st.form(f"{key_prefix}_edit_form_{rid}"):
         type_pick = st.radio("러닝 유형", RUN_TYPE_OPTIONS, index=type_index, horizontal=True,
                              key=f"{key_prefix}_rtype_{rid}",
@@ -142,18 +351,42 @@ def _run_edit_form(user: dict, run: dict, key_prefix: str) -> bool:
         new_public = st.checkbox("🌍 지도에 경로 공개", value=bool(run.get("public")),
                                  key=f"{key_prefix}_public_{rid}",
                                  help="켜면 코스 지도의 '러너들의 GPX 기록'에도 이 기록이 보여요.")
+        clear_segs = False
+        if cur_indoor and cur_segs:
+            clear_segs = st.checkbox("🧩 저장된 구간 기록 지우기", value=False,
+                                     key=f"{key_prefix}_clearseg_{rid}",
+                                     help="체크하고 저장하면 이 기록의 구간·인터벌 상세 기록만 지워요(거리·시간은 그대로).")
         submitted = st.form_submit_button("✏️ 수정 저장", type="primary", use_container_width=True)
     if not submitted:
         return False
     new_run_type = run_type_from_option(type_pick)
+    # v3.3.0 — 구간 기록 변경분: 야외로 바꾸면 None(DB가 정리), 실내면 바뀐/새 구간만 전달
+    segs_arg = None
+    if new_run_type == RUN_TYPE_TREADMILL:
+        rows_now = list(st.session_state.get(f"{seg_prefix}_rows") or [])
+        if clear_segs:
+            segs_arg = []
+        elif rows_now != orig_rows:
+            if rows_now:
+                seg_errors = treadmill.validate_segments(rows_now)
+                if seg_errors:
+                    flash("구간 기록을 확인해 주세요: " + seg_errors[0], "error")
+                    return False
+                segs_arg = treadmill.storage_segments(rows_now)
+            else:
+                segs_arg = []
     with st.spinner("기록을 수정하고 페이스를 다시 계산하고 있어요..."):
         ok, msg = db.update_run(
             rid, user, new_date=new_date.isoformat(),
             distance_km=new_km, duration_sec=logic.parse_hms(new_h, new_m, new_s),
             course=new_course, memo=new_memo, run_time=new_time.strftime("%H:%M"),
-            public=new_public, run_type=new_run_type)
+            public=new_public, run_type=new_run_type, treadmill_segments=segs_arg)
     flash(msg, "success" if ok else "error")
     if ok:
+        for k in (f"{seg_prefix}_rows", f"{seg_prefix}_text", f"{seg_prefix}_notices", f"{seg_prefix}_mode"):
+            st.session_state.pop(k, None)
+        st.session_state[f"{seg_prefix}_editor_nonce"] = int(
+            st.session_state.get(f"{seg_prefix}_editor_nonce", 0)) + 1
         st.session_state.pop("edit_run_feed", None)
         st.session_state.pop("edit_run_mine", None)
         st.rerun()
@@ -259,6 +492,12 @@ def _gpx_uploader(user: dict) -> dict:
             st.session_state["su_h_gpx"] = min(23, sec // 3600)
             st.session_state["su_m_gpx"] = (sec % 3600) // 60
             st.session_state["su_s_gpx"] = sec % 60
+            # v3.3.0 — 거리·시간 입력칸이 key(run_dist/run_h/run_m/run_s)를 쓰므로 GPX 값도 바로 넣어 준다
+            #   (시간 정보가 없는 GPX는 예전처럼 분 기본값 30을 유지)
+            st.session_state["run_dist"] = st.session_state["su_distance_gpx"]
+            st.session_state["run_h"] = min(23, sec // 3600) if sec > 0 else 0
+            st.session_state["run_m"] = (sec % 3600) // 60 if sec > 0 else 30
+            st.session_state["run_s"] = sec % 60
     info = st.session_state.get("gpx_info") or {}
     if info.get("ok"):
         ui.md(f"""
@@ -282,11 +521,11 @@ def _record_form(user: dict):
         help="실내 · 러닝머신을 고르면 GPS·GPX 없이 거리·시간만으로 저장돼요.",
     )
     run_type = run_type_from_option(type_pick)
-    treadmill = run_type == RUN_TYPE_TREADMILL
-    info = {} if treadmill else _gpx_uploader(user)
+    indoor_run = run_type == RUN_TYPE_TREADMILL
+    info = {} if indoor_run else _gpx_uploader(user)
     proof_file = None
     proof_nonce = int(st.session_state.get("proof_photo_nonce", 0))
-    if treadmill:
+    if indoor_run:
         ui.md(ui.indoor_guidance_card())
         proof_file = st.file_uploader(
             "계기판 인증 사진 (선택 · JPG · PNG · WEBP)", type=["jpg", "jpeg", "png", "webp"],
@@ -296,6 +535,14 @@ def _record_form(user: dict):
         if proof_file is not None:
             st.image(proof_file.getvalue(), use_container_width=True,
                      caption="📷 계기판 인증 사진 미리보기")
+        # v3.3.0 — 🧩 구간·인터벌 상세 기록(선택): 한 줄 빠른 입력 / 구간표 직접 편집 + 속도 프로파일 그래프
+        with st.expander("🧩 구간·인터벌 상세 기록 (선택)", expanded=True):
+            st.caption("오늘 러닝머신을 어떻게 뛰었는지 한 줄로 적거나, 구간표로 직접 적어 보세요. "
+                       "구간을 넣으면 총 시간·계산 거리·평균 페이스와 속도 그래프를 바로 보여 주고, "
+                       "[📏 거리·시간 칸에 적용]으로 아래 칸을 자동으로 채울 수 있어요.")
+            _treadmill_segment_builder("tm", show_apply=True)
+        if st.session_state.get("tm_applied_note"):
+            st.caption("📏 " + str(st.session_state.get("tm_applied_note")))
     today = logic.now_kst().date()
     start_date = today
     run_time_default = dt.time(19, 0)
@@ -308,24 +555,33 @@ def _record_form(user: dict):
         except Exception:
             start_date, run_time_default = today, dt.time(19, 0)
     distance_default = float(st.session_state.get("su_distance_gpx") or 5.0) if info else 5.0
+    h_default = int(st.session_state.get("su_h_gpx") or 0) if info else 0
+    m_default = int(st.session_state.get("su_m_gpx") or 30) if info else 30
+    s_default = int(st.session_state.get("su_s_gpx") or 0) if info else 0
+    # v3.3.0 — 거리·시간 입력칸은 key 기반 위젯. GPX·구간 적용이 먼저 넣어 두지 않았을 때만 기본값으로 채운다
+    if "run_dist" not in st.session_state:
+        st.session_state["run_dist"] = distance_default
+    if "run_h" not in st.session_state:
+        st.session_state["run_h"] = h_default
+    if "run_m" not in st.session_state:
+        st.session_state["run_m"] = m_default
+    if "run_s" not in st.session_state:
+        st.session_state["run_s"] = s_default
     with st.form("run_form", clear_on_submit=False):
         date_str = st.date_input("날짜", value=start_date, max_value=today, format="YYYY-MM-DD")
         c1, c2 = st.columns([1.2, 1])
         with c1:
-            distance = st.number_input("거리 (km)", min_value=0.1, max_value=200.0, value=distance_default,
-                                       step=0.01, format="%.2f")
+            distance = st.number_input("거리 (km)", min_value=0.1, max_value=200.0,
+                                       step=0.01, format="%.2f", key="run_dist")
         with c2:
             run_time = st.time_input("출발 시각", value=run_time_default, step=300,
                                      help="새벽/야간 러너 뱃지 판정에 쓰여요")
         ui.md('<div class="sj-muted" style="font-size:12px;margin-bottom:2px">걸린 시간</div>')
         h1, h2, h3 = st.columns(3)
-        hours = h1.number_input("시", min_value=0, max_value=23,
-                                value=int(st.session_state.get("su_h_gpx") or 0) if info else 0, step=1)
-        minutes = h2.number_input("분", min_value=0, max_value=59,
-                                  value=int(st.session_state.get("su_m_gpx") or 30) if info else 30, step=1)
-        seconds = h3.number_input("초", min_value=0, max_value=59,
-                                  value=int(st.session_state.get("su_s_gpx") or 0) if info else 0, step=5)
-        if treadmill:
+        hours = h1.number_input("시", min_value=0, max_value=23, step=1, key="run_h")
+        minutes = h2.number_input("분", min_value=0, max_value=59, step=1, key="run_m")
+        seconds = h3.number_input("초", min_value=0, max_value=59, step=5, key="run_s")
+        if indoor_run:
             choice = "자유 코스"
             custom = st.text_input("장소 · 러닝머신 이름 (선택)",
                                    placeholder="예: 헬스장 러닝머신, 집 트레드밀")
@@ -341,37 +597,48 @@ def _record_form(user: dict):
             share = st.checkbox("톡방에 자동 공유", value=True)
         with c4:
             room = st.selectbox("공유할 톡방", ["전체톡", "번개모집톡"], label_visibility="collapsed")
-        if treadmill:
+        if indoor_run:
             share_public = False
             st.caption("🏠 실내 · 러닝머신 기록은 지도 경로·지도 공개 없이 저장돼요.")
         else:
             share_public = st.checkbox("🌍 지도에 경로 공개 (다른 러너가 내 코스를 보고 도전할 수 있어요)",
                                        value=bool(info), help="GPX 경로가 있을 때만 코스 지도에 표시돼요.")
         submitted = st.form_submit_button(
-            "🏠 러닝머신 기록 저장" if treadmill else "🏃 기록 저장",
+            "🏠 러닝머신 기록 저장" if indoor_run else "🏃 기록 저장",
             type="primary", use_container_width=True)
     st.caption("📡 휴대폰 GPS로 바로 재는 실시간 측정은 이 페이지 맨 아래에 있어요.")
 
     if not submitted:
         return
-    if treadmill:
+    if indoor_run:
         course = custom.strip() or "러닝머신"
     else:
         course = custom.strip() or ("" if choice == "자유 코스" else choice.split(" (")[0])
         if info and not course:
             course = (info.get("name") or "").strip()[:60]
-    proof_raw = proof_file.getvalue() if (treadmill and proof_file is not None) else None
+    proof_raw = proof_file.getvalue() if (indoor_run and proof_file is not None) else None
+    # v3.3.0 — 🧩 구간·인터벌 상세 기록 (실내에서만)
+    tm_storage = None
+    if indoor_run:
+        tm_rows = list(st.session_state.get("tm_rows") or [])
+        if tm_rows:
+            seg_errors = treadmill.validate_segments(tm_rows)
+            if seg_errors:
+                flash("구간 기록을 확인해 주세요: " + seg_errors[0], "error")
+                return
+            tm_storage = treadmill.storage_segments(tm_rows) or None
     with st.spinner("러닝 기록을 저장하고 있어요..."):
         ok, msg, rid = db.save_run(
             user, date_str.strftime("%Y-%m-%d"), distance, hours, minutes, seconds,
             course=course, memo=memo, run_time=run_time.strftime("%H:%M"),
             share_chat=share, room=room,
-            route_points=None if treadmill else (info.get("points") if info else None),
-            elevation_gain=0 if treadmill else gpx.elevation_gain_of(info),
-            share_public=False if treadmill else share_public,
-            source="manual" if treadmill else ("gpx" if info else "manual"),
-            gpx_name="" if treadmill else (info.get("name", "") if info else ""),
+            route_points=None if indoor_run else (info.get("points") if info else None),
+            elevation_gain=0 if indoor_run else gpx.elevation_gain_of(info),
+            share_public=False if indoor_run else share_public,
+            source="manual" if indoor_run else ("gpx" if info else "manual"),
+            gpx_name="" if indoor_run else (info.get("name", "") if info else ""),
             run_type=run_type,
+            treadmill_segments=tm_storage,
         )
         if ok and proof_raw:
             p_ok, p_msg = db.add_run_photo(rid, user, proof_raw)
@@ -384,6 +651,11 @@ def _record_form(user: dict):
         st.session_state.pop("gpx_info", None)
         st.session_state.pop("gpx_fill", None)
         st.session_state.pop("preset_course", None)
+        # v3.3.0 — 저장한 구간 입력과 거리·시간칸 상태를 비워 다음 기록은 새 기본값으로 시작
+        for k in ("tm_rows", "tm_text", "tm_notices", "tm_mode", "tm_applied_note",
+                  "run_dist", "run_h", "run_m", "run_s"):
+            st.session_state.pop(k, None)
+        st.session_state["tm_editor_nonce"] = int(st.session_state.get("tm_editor_nonce", 0)) + 1
         # v3.2.5 — 저장하면 ⚡ 피드 탭으로 넘어가 방금 남긴 기록을 배지와 함께 바로 보여 준다
         st.session_state["runs_open_tab"] = "feed"
         if proof_raw:
@@ -539,6 +811,10 @@ def render(user: dict):
         st.session_state["runs_tab_pref"] = pref
     pref = st.session_state.get("runs_tab_pref") or "feed"
     want_record = (pref == "record") or bool(st.session_state.get("preset_course"))
+    # v3.3.0 — 내 기록 목록에서 ✏️ 수정·📷 사진 보기를 누르면 rereun 때 탭이 첫 탭으로 돌아가
+    #          버려서, 수정 중에는 🃏 러닝 카드 탭을 먼저 열어 편집 화면이 바로 보이게 한다.
+    want_mine = (not want_record) and bool(st.session_state.get("edit_run_mine")
+                                            or st.session_state.get("open_mine_photo"))
 
     RECORD_LABEL, FEED_LABEL, RANK_LABEL = "➕ 기록", "⚡ 피드", "🏆 랭킹"
     MINE_LABEL, HEAT_LABEL = "🃏 러닝 카드", "🔥 히트맵"
@@ -552,6 +828,9 @@ def render(user: dict):
     if want_record:
         labels.remove(RECORD_LABEL)
         labels.insert(0, RECORD_LABEL)
+    elif want_mine:
+        labels.remove(MINE_LABEL)
+        labels.insert(0, MINE_LABEL)
     by_label = dict(zip(labels, st.tabs(labels)))
     tab_log = by_label[RECORD_LABEL]
     tab_rank = by_label.get(RANK_LABEL)
@@ -597,11 +876,23 @@ def render(user: dict):
             for month in sorted({r["date"][:7] for r in runs}, reverse=True)[:6]:
                 month_runs = [r for r in runs if r["date"][:7] == month]
                 m_km = sum(logic.to_float(r["distance_km"], 0) or 0 for r in month_runs)
-                with st.expander(f'{logic.month_label(month)} · {len(month_runs)}회 · {logic.fmt_km(m_km)}km'):
+                # v3.3.0 — ✏️ 수정·📷 사진 보기를 누른 기록이 있는 달은 rereun 후에도 펼쳐 둔다
+                active_mine = {str(st.session_state.get("edit_run_mine") or ""),
+                               str(st.session_state.get("open_mine_photo") or "")}
+                month_open = any(str(r["_id"]) in active_mine for r in month_runs)
+                with st.expander(f'{logic.month_label(month)} · {len(month_runs)}회 · {logic.fmt_km(m_km)}km',
+                                 expanded=month_open):
                     for r in month_runs:
                         indoor_tag = (f' <span class="sj-chip gold" style="margin-left:4px">'
                                       f'{TREADMILL_BADGE}</span>') if is_treadmill(r) else ""
                         photo_tag = ' · 📷' if r.get("has_proof_photo") else ""
+                        # v3.3.0 — 러닝머신 구간·인터벌 기록이 있으면 압축 요약을 한 줄 보여 준다
+                        seg_line = ""
+                        if is_treadmill(r):
+                            segs = treadmill.segments_of(r)
+                            if segs:
+                                seg_line = ('<div class="sj-muted" style="font-size:10.5px;margin-top:2px">'
+                                            f'🧩 {ui.esc(treadmill.compress_summary(segs, expanded=False))}</div>')
                         ui.md(f"""
 <div class="sj-li" style="margin-bottom:6px">
   <div style="text-align:center;min-width:44px">
@@ -611,6 +902,7 @@ def render(user: dict):
   <div style="flex:1;min-width:0">
     <div class="t">{ui.esc(r['date'][5:])} · {logic.fmt_duration(r['duration_sec'])} · {logic.fmt_pace(r.get('pace_sec'))}/km{indoor_tag}{photo_tag}</div>
     <div class="m">{ui.esc(r.get('course') or '자유 코스')}{(' · ' + ui.esc(r['memo'])) if r.get('memo') else ''}</div>
+    {seg_line}
   </div>
 </div>""")
                         if is_treadmill(r) and r.get("has_proof_photo"):

@@ -1,4 +1,9 @@
 # -*- coding: utf-8 -*-
+# 2026-12-28: RunEveryDay v3.3.0 — 러닝머신 구간·인터벌 상세 기록
+#   · utils/treadmill.py: 구간 모델·반복 전개·통계(거리/시간/페이스)·한 줄 파서·압축 요약·인라인 SVG 계단 그래프
+#   · 기록 화면: 🧩 구간·인터벌 상세 기록(한 줄 빠른 입력 / 구간표 편집 / 실시간 요약 배지 / 거리·시간 칸에 적용)
+#   · 저장: runs.treadmill_segments(펼친 구간)·treadmill_summary(압축 요약) 선택 필드 — 구간 없는 기존 기록 그대로
+#   · 피드 카드·저장 직후 배너·수정 화면: 구간 요약 + 속도 프로파일 SVG, AI 코치 한 줄 언급
 # 2026-12-24: RunEveryDay v3.2.5 — 실시간 측정 지도 공개 선택 · 피드 배지/거리 표시 수정 · 피드 우선 개편 · 관리자 공개 토글
 #   · 실시간 측정 완료 화면에 '🌍 지도에 경로 공개' 체크(기본 켜짐) → lrp 쿼리로 저장(share_public)
 #   · 피드 카드 배지: 실제 public이 True일 때만 '🗺️ 지도 공개', 아니면 '🔒 경로 비공개'
@@ -39,7 +44,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.2.5"
+APP_VERSION = "3.3.0"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"

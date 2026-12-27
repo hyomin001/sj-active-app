@@ -24,7 +24,7 @@ from PIL import Image, ImageOps
 from pymongo import ASCENDING, DESCENDING, MongoClient
 from pymongo.errors import DuplicateKeyError
 
-from utils import logic
+from utils import logic, treadmill
 from utils.auth import hash_password, verify_password
 from utils.constants import (
     ALL_DEPARTMENTS,
@@ -974,16 +974,18 @@ def _run_type_match_query(run_type_key: str) -> dict:
 def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course="", memo="",
              run_time="", share_chat=False, room="전체톡", route_points=None,
              elevation_gain=0, area="", share_public=False, source="manual", gpx_name="",
-             run_type=RUN_TYPE_OUTDOOR):
+             run_type=RUN_TYPE_OUTDOOR, treadmill_segments=None):
     """러닝 기록 저장.
 
     v3.0.0 확장: GPX 경로(route_points)·획득 고도·지역·지도 공개(share_public)를 함께 저장한다.
     v3.2.4 확장: run_type('outdoor' | 'treadmill'). 실내 · 러닝머신은 GPS·GPX 경로 없이
     거리·시간만으로 저장하며, 지도 공개(public)와 경로·고도는 저장하지 않는다.
+    v3.3.0 확장: treadmill_segments(선택) — 실내 러닝머신 구간·인터벌 목록. 반복 블록은
+    펼쳐서 treadmill_segments에, 압축 요약은 treadmill_summary에 함께 저장한다.
     기존 호출(위치 인자 7개 + course/memo/run_time/share_chat/room)은 그대로 동작한다.
     """
     run_type_key = normalize_run_type(run_type)
-    treadmill = run_type_key == RUN_TYPE_TREADMILL
+    indoor_run = run_type_key == RUN_TYPE_TREADMILL
     km = logic.to_float(distance_km, 0) or 0
     duration = logic.parse_hms(hours, minutes, seconds)
     if km <= 0:
@@ -1007,32 +1009,41 @@ def save_run(user: dict, date_str, distance_km, hours, minutes, seconds, course=
                                  **_run_type_match_query(run_type_key)})
     if dup:
         return False, "같은 날짜·거리·시간의 기록이 이미 있어요. 중복 저장은 막았어요.", None
-    points = [] if treadmill else _clean_route_points(route_points)
+    points = [] if indoor_run else _clean_route_points(route_points)
     doc = {
         "user_id": user["id"], "nickname": user["nickname"], "department": user["department"],
         "date": date_str, "distance_km": round(km, 3), "duration_sec": duration,
         "pace_sec": pace, "course": (course or "").strip()[:60], "memo": (memo or "").strip()[:300],
         "run_time": (run_time or "")[:5], "created_at": _now(),
         "area": (area or user.get("department") or "")[:20],
-        "public": False if treadmill else bool(share_public),
-        "source": "manual" if treadmill else ("gpx" if source == "gpx" else "manual"),
+        "public": False if indoor_run else bool(share_public),
+        "source": "manual" if indoor_run else ("gpx" if source == "gpx" else "manual"),
         "run_type": run_type_key,
     }
     if points:
         doc["route_points"] = points
         doc["gpx_name"] = (gpx_name or "")[:60]
-    if not treadmill:
+    if not indoor_run:
         gain = logic.to_int(elevation_gain, 0) or 0
         if gain > 0:
             doc["elevation_gain"] = min(gain, 20000)
+    # v3.3.0 — 러닝머신 구간·인터벌 (실내 기록에서만, 선택)
+    if indoor_run and treadmill_segments:
+        seg_errors = treadmill.validate_segments(treadmill_segments)
+        if seg_errors:
+            return False, "구간 기록을 확인해 주세요: " + seg_errors[0], None
+        seg_doc = treadmill.storage_segments(treadmill_segments)
+        if seg_doc:
+            doc["treadmill_segments"] = seg_doc
+            doc["treadmill_summary"] = treadmill.compress_summary(seg_doc, expanded=False)
     res = get_db().runs.insert_one(doc)
     rid = str(res.inserted_id)
     clear_read_cache()
     exp, point = logic.run_rewards(km)
     awarded, _lv = _add_exp_capped(user["id"], exp, point, kind="run", dedupe=f"run:{rid}")
-    prefix = "🏠 러닝머신 " if treadmill else ""
+    prefix = "🏠 러닝머신 " if indoor_run else ""
     if share_chat:
-        chat_prefix = "🏠 실내 · 러닝머신 " if treadmill else ""
+        chat_prefix = "🏠 실내 · 러닝머신 " if indoor_run else ""
         send_message(room, user,
                      f"{chat_prefix}{date_str[5:]} {logic.fmt_km(km)}km 완주! "
                      f"{logic.fmt_duration(duration)} · {logic.fmt_pace(pace)}/km",
@@ -1161,11 +1172,15 @@ def admin_list_runs(admin: dict, keyword: str = "", user_id: str = "",
 
 
 def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None, new_date=None,
-                   course=None, memo=None, run_time=None, public=None, area=None, run_type=None):
+                   course=None, memo=None, run_time=None, public=None, area=None, run_type=None,
+                   treadmill_segments=None):
     """기록 수정 공통 처리 — 본인/관리자 검증은 호출부에서 한다.
 
     거리·시간이 바뀌면 페이스를 다시 계산하고 그 기록으로 받은 EXP·포인트도 새 거리 기준으로
-    맞춘다. 지도 공개(public)·지역(area)도 함께 바꿀 수 있다. (ok, msg)를 돌려준다.
+    맞춘다. 지도 공개(public)·지역(area)도 함께 바꿀 수 있다.
+    v3.3.0: treadmill_segments — None이면 기존 구간 기록을 그대로 두고, 목록이면 검증 후
+    펼쳐 저장, 빈 목록([])이면 구간 기록을 지운다. 야외로 바꾸면 구간 기록도 지운다.
+    (ok, msg)를 돌려준다.
     """
     db = get_db()
     oid = run["_id"]
@@ -1196,7 +1211,7 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
 
     cur_type = run_type_of(run)
     new_type = normalize_run_type(run_type) if run_type is not None else cur_type
-    treadmill = new_type == RUN_TYPE_TREADMILL
+    indoor_run = new_type == RUN_TYPE_TREADMILL
     dup = db.runs.find_one({"user_id": run["user_id"], "date": date_str,
                             "distance_km": round(km, 3), "duration_sec": dur,
                             "_id": {"$ne": oid}, **_run_type_match_query(new_type)})
@@ -1216,14 +1231,33 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
     if run_time is not None:
         changes["run_time"] = str(run_time)[:5]
     if public is not None:
-        changes["public"] = bool(public) and not treadmill
+        changes["public"] = bool(public) and not indoor_run
     if area is not None:
         changes["area"] = str(area).strip()[:20]
-    update_doc = {"$set": changes}
-    if treadmill:
+    unset_keys: dict = {}
+    seg_note = ""
+    if indoor_run:
         changes["public"] = False
         # 실내 러닝머신으로 바꾸면 지도 경로·고도·GPX 이름은 지운다(지도에 표시하지 않음)
-        update_doc["$unset"] = {"route_points": "", "elevation_gain": "", "gpx_name": ""}
+        unset_keys.update({"route_points": "", "elevation_gain": "", "gpx_name": ""})
+        if treadmill_segments is not None:
+            seg_errors = treadmill.validate_segments(treadmill_segments) if treadmill_segments else []
+            if seg_errors:
+                return False, "구간 기록을 확인해 주세요: " + seg_errors[0]
+            seg_doc = treadmill.storage_segments(treadmill_segments) if treadmill_segments else []
+            if seg_doc:
+                changes["treadmill_segments"] = seg_doc
+                changes["treadmill_summary"] = treadmill.compress_summary(seg_doc, expanded=False)
+                seg_note = f" · 구간 기록 {len(seg_doc)}개"
+            else:
+                unset_keys.update({"treadmill_segments": "", "treadmill_summary": ""})
+                seg_note = " · 구간 기록 지움"
+    else:
+        # 야외 러닝으로 바꾸면 러닝머신 전용 구간 기록은 정리한다
+        unset_keys.update({"treadmill_segments": "", "treadmill_summary": ""})
+    update_doc = {"$set": changes}
+    if unset_keys:
+        update_doc["$unset"] = unset_keys
     db.runs.update_one({"_id": oid}, update_doc)
 
     # 거리가 바뀌면 그 기록으로 지급된 EXP·포인트를 새 거리 기준으로 다시 맞춘다
@@ -1241,11 +1275,11 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
                 "exp": max(0, int(user.get("exp", 0) or 0) + diff_exp),
                 "points": max(0, int(user.get("points", 0) or 0) + diff_point),
             }})
-    tail = f' · 페이스 {logic.fmt_pace(pace)}/km'
+    tail = f' · 페이스 {logic.fmt_pace(pace)}/km' + seg_note
     if run_type is not None:
-        tail += " · 🏠 실내 · 러닝머신" if treadmill else " · 🏃 야외 러닝"
+        tail += " · 🏠 실내 · 러닝머신" if indoor_run else " · 🏃 야외 러닝"
     if public is not None:
-        tail += " · 지도 공개 ON" if (public and not treadmill) else " · 지도 비공개"
+        tail += " · 지도 공개 ON" if (public and not indoor_run) else " · 지도 비공개"
     clear_read_cache()
     if diff_exp or diff_point:
         tail += f" · EXP·포인트 {diff_exp:+d}/{diff_point:+d} 재정산"
@@ -1253,7 +1287,8 @@ def _run_edit_core(run: dict, editor: dict, distance_km=None, duration_sec=None,
 
 
 def update_run(run_id, user: dict, distance_km=None, duration_sec=None, new_date=None,
-               course=None, memo=None, run_time=None, public=None, area=None, run_type=None):
+               course=None, memo=None, run_time=None, public=None, area=None, run_type=None,
+               treadmill_segments=None):
     """내가 올린 러닝 기록을 직접 수정한다.
 
     본인 기록만 고칠 수 있다(username·user_id 일치 검증, 관리자는 예외).
@@ -1268,7 +1303,8 @@ def update_run(run_id, user: dict, distance_km=None, duration_sec=None, new_date
         return False, "내가 올린 기록만 수정할 수 있어요."
     return _run_edit_core(run, user, distance_km=distance_km, duration_sec=duration_sec,
                           new_date=new_date, course=course, memo=memo, run_time=run_time,
-                          public=public, area=area, run_type=run_type)
+                          public=public, area=area, run_type=run_type,
+                          treadmill_segments=treadmill_segments)
 
 
 def _is_run_owner(run: dict, user: dict) -> bool:
@@ -1281,7 +1317,8 @@ def _is_run_owner(run: dict, user: dict) -> bool:
 
 
 def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, new_date=None,
-                     course=None, memo=None, run_time=None, public=None, area=None, run_type=None):
+                     course=None, memo=None, run_time=None, public=None, area=None, run_type=None,
+                     treadmill_segments=None):
     """관리자가 회원의 운동 기록을 수정한다. 페이스를 다시 계산하고 EXP·포인트도 재정산한다."""
     if not (admin or {}).get("is_admin"):
         return False, "관리자만 기록을 수정할 수 있어요."
@@ -1291,7 +1328,8 @@ def admin_update_run(run_id, admin: dict, distance_km=None, duration_sec=None, n
         return False, "기록을 찾을 수 없어요."
     return _run_edit_core(run, admin, distance_km=distance_km, duration_sec=duration_sec,
                           new_date=new_date, course=course, memo=memo, run_time=run_time,
-                          public=public, area=area, run_type=run_type)
+                          public=public, area=area, run_type=run_type,
+                          treadmill_segments=treadmill_segments)
 
 
 def admin_delete_run(run_id, admin: dict):

@@ -19,6 +19,7 @@ import datetime as dt
 import math
 from typing import Iterable, Optional
 
+from utils import treadmill
 from utils.constants import HOF_EVENTS, HOF_KM, HOF_LABELS
 
 # ============================================================
@@ -300,6 +301,25 @@ def next_step(runs: Iterable[dict], load: Optional[dict] = None, goal: Optional[
             "why": "쉬는 페이스로 쌓는 거리가 결국 기록을 만듭니다."}
 
 
+def _treadmill_line(run: dict) -> str:
+    """v3.3.0 — 러닝머신 구간·인터벌 기록이 있으면 한 줄로 요약(없으면 빈 문자열)."""
+    segs = treadmill.segments_of(run)
+    if not segs:
+        return ""
+    st = treadmill.segment_stats(segs, expanded=False)
+    if not st.get("has_segments"):
+        return ""
+    mx = float(st.get("max_speed_kmh") or 0)
+    mx_txt = f"{mx:.2f}".rstrip("0").rstrip(".") or "0"
+    line = (f"🏠 러닝머신 구간 {st['count']}개 · 총 {treadmill.fmt_clock(st['total_sec'])} · "
+            f"최고 {mx_txt}km/h")
+    if st.get("has_interval"):
+        line += f" · ⚡ 인터벌 포함(고속 {st.get('high_segments', 0)}구간)"
+    else:
+        line += " · 인터벌 없음(일정 속도)"
+    return line + "."
+
+
 def run_feedback(run: dict, runs: Iterable[dict], goal: Optional[dict] = None,
                  today=None) -> dict:
     """방금 등록한 러닝에 대한 3줄 피드백 + 다음 스텝."""
@@ -355,11 +375,16 @@ def run_feedback(run: dict, runs: Iterable[dict], goal: Optional[dict] = None,
     else:
         line3 = f"이번 주 {load['count7']}회 · 이번 달 {load['count28']}회 페이스로 달리고 있어요. 다음은 '{nxt['title']}' 추천."
 
+    lines = [line1]
+    seg_line = _treadmill_line(run or {})
+    if seg_line:
+        lines.append(seg_line)
+    lines += [line2, line3]
     return {
         "type": kind,
         "load": load,
         "status": status,
-        "lines": [line1, line2, line3],
+        "lines": lines,
         "next": nxt,
         "km": km,
         "pace": pace,
