@@ -84,6 +84,9 @@ div[data-testid="stExpander"]{
   overflow: hidden;
 }
 div[data-testid="stExpander"] summary{ padding: 12px 14px !important; font-weight: 700; }
+/* v3.3.1 — 설치·공유 링크 복사용 코드 블록: 좁은 폭에서도 복사 버튼과 안 겹치게 */
+div[data-testid="stCode"] pre{ padding-right: 46px !important; }
+div[data-testid="stCode"] code{ font-size: 12px !important; }
 div[data-baseweb="tab-list"]{ gap: 6px; background: transparent; overflow-x:auto; scrollbar-width:none; }
 div[data-baseweb="tab-list"]::-webkit-scrollbar{ display:none; }
 button[data-baseweb="tab"]{

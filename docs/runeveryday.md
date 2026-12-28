@@ -379,8 +379,9 @@ python3 -m pytest -q
   - 안드로이드 크롬: `beforeinstallprompt`를 잡아 **📲 홈 화면에 앱으로 설치** 원탭 버튼(안 뜨면 `⋮ → 앱 설치 / 홈 화면에 추가` 2줄 안내)
   - 아이폰 사파리: `공유 ↑ → 홈 화면에 추가` 2줄 안내(기기 감지로 해당 안내를 위로 강조)
   - **🔗 친구에게 링크 공유**(Web Share API → 없으면 링크 복사), **🏃 RunEveryDay 바로 시작하기**
-  - 페이지를 여는 동안 Streamlit 무료 서버를 `no-cors` GET 한 번으로 미리 깨워 둔(job: sleep 완화)다
   - 카카오톡·문자 미리보기용 `og:title`·`og:description`·`og:image`(1200×630) 포함
+  - 미리 깨우기(`fetch` no-cors)는 시도해 봤지만 Streamlit Cloud 로그인 리다이렉트 루프(`ERR_TOO_MANY_REDIRECTS`)로 실패해
+    넣지 않았다 → 잠들었을 때 첫 화면이 10~40초 걸릴 수 있다고 페이지에 안내만 한다(2026-12-28 검증).
 
 ### 본체(v3.3.1) 변경
 
@@ -397,7 +398,7 @@ python3 -m pytest -q
 
 ### 한계 (정직하게 남겨 둠)
 
-- **Streamlit 무료 서버 슬립**: 한동안 접속이 없으면 잠들어 첫 화면이 10~40초 걸릴 수 있다(설치 페이지가 미리 깨워 둠).
+- **Streamlit 무료 서버 슬립**: 한동안 접속이 없으면 잠들어 첫 화면이 10~40초 걸릴 수 있다.
   플레이스토어 앱이 아니므로 백그라운드 상시 실행·푸시 알림은 없다.
 - **백그라운드 GPS**: 브라우저 기반이라 화면을 끄거나 다른 앱으로 오래 가면 실시간 측정이 끊길 수 있다
   (앱 내 `화면 꺼짐 방지(wake lock)`로 보완). 이는 네이티브 앱(옵션 2)으로 가야 없어지는 한계.
@@ -405,6 +406,8 @@ python3 -m pytest -q
 - iOS는 크롬이 아니라 **사파리**에서 홈 화면에 추가해야 웹앱처럼 열린다(안내에 반영).
 
 ### v3.3.1 배포 확인 체크리스트
+
+0. (검증됨 2026-12-28) 설치 페이지 200 · `manifest.webmanifest` 200 `application/manifest+json` · `sw.js` 200 `application/javascript` · 아이콘 200 `image/png` · 서비스워커 등록(scope `/runeveryday/`)
 
 1. `https://dopahyomin.site/runeveryday/` → HTTP 200, 모바일 390px에서 카드형 설치 페이지 + OG 이미지
 2. `manifest.webmanifest`(200, `application/manifest+json`), `sw.js`(200, JS), `icon-192/512.png`(200, `image/png`)
