@@ -351,3 +351,64 @@ python3 -m pytest -q
 4. 🤖 AI 코치 탭: 컨디션·예상 기록·로드맵 렌더
 5. 🗺️ 코스 탭: 지도(타일 로드)·코스 카드 렌더
 6. 기존 계정 로그인 → 기존 기록/사진/대회/명예전당 그대로 보임
+
+## 7. v3.3.1 — 홈 화면 앱(PWA) 설치 · 친구 공유 (2026-12-28)
+
+효민 님 요청("1번으로 해서 바탕화면에 앱처럼 설치해서 쓸 수 있게, 친구들한테도 주고")으로 추가한
+**무료 PWA 설치·공유 환경**. 유료 결제·플레이스토어 등록 없이, 웹(`sj-active.streamlit.app`)과 같은 서버·DB를 그대로 쓴다.
+
+| 항목 | 값 |
+| --- | --- |
+| 설치·공유 페이지(친구에게 보낼 링크) | `https://dopahyomin.site/runeveryday/` |
+| 본체(Streamlit) | `https://sj-active.streamlit.app/` (그대로) |
+| PWA 파일 위치 | 저장소 `hyomin001/hyomin-landing` → `runeveryday/` 폴더 (GitHub Pages, HTTPS 강제, Let's Encrypt) |
+| 매니페스트·서비스워커 | `runeveryday/manifest.webmanifest` · `runeveryday/sw.js` (scope `/runeveryday/`, 외부 요청은 가로채지 않음) |
+| 아이콘·OG | `icon-192.png` · `icon-512.png` · `icon-maskable-512.png` · `apple-touch-icon.png`(180) · `favicon.ico` · `og-image.png`(1200×630) |
+
+### 왜 이 구조인가 (검증 결과)
+
+- `sj-active.streamlit.app` 응답 헤더에는 `X-Frame-Options`·`CSP frame-ancestors`가 **없다**(2026-12-28 14:43 확인) → iframe 자체는 가능.
+- 그러나 Streamlit Cloud 로그인 세션 쿠키(`streamlit_session`)가 `SameSite=Lax; HttpOnly; Secure`라
+  다른 도메인 iframe 안에서 Safari(ITP)·강화된 크롬에서는 쿠키가 막혀 로그인 루프가 생기고,
+  iframe 안 GPS(`allow="geolocation"`)도 iOS에서 불안정하다. → **iframe 대신 바로 이동**을 선택.
+- Streamlit Cloud HTML `<head>`는 사용자가 고칠 수 없고, `manifest`/`sw.js`를 앱 루트에서 scope로 내보낼 수 없다
+  → 설치 페이지는 **GitHub Pages**(`dopahyomin.site/runeveryday/`)에 두고, 매니페스트의 `start_url`은 그 경로로 둔다.
+- 홈 화면 앱(standalone)으로 열리면 설치 페이지가 잠깐 스플래시를 띄우고 `https://sj-active.streamlit.app/`로 **자동 이동**한다.
+  (다른 도메인으로 넘어가는 순간이라 크롬은 얇은 주소 표시줄이 있는 인앱 브라우저 탭으로, 아이폰은 앱 내 브라우저 뷰로 열 수 있다.)
+- 브라우저에서 링크를 열면 설치 카드가 보인다:
+  - 안드로이드 크롬: `beforeinstallprompt`를 잡아 **📲 홈 화면에 앱으로 설치** 원탭 버튼(안 뜨면 `⋮ → 앱 설치 / 홈 화면에 추가` 2줄 안내)
+  - 아이폰 사파리: `공유 ↑ → 홈 화면에 추가` 2줄 안내(기기 감지로 해당 안내를 위로 강조)
+  - **🔗 친구에게 링크 공유**(Web Share API → 없으면 링크 복사), **🏃 RunEveryDay 바로 시작하기**
+  - 페이지를 여는 동안 Streamlit 무료 서버를 `no-cors` GET 한 번으로 미리 깨워 둔(job: sleep 완화)다
+  - 카카오톡·문자 미리보기용 `og:title`·`og:description`·`og:image`(1200×630) 포함
+
+### 본체(v3.3.1) 변경
+
+- `utils/constants.py`: `APP_VERSION = "3.3.1"`, `APP_INSTALL_URL`·`APP_WEB_URL`·설치 2줄 상수 추가
+- `utils/ui.py`: `install_card()` — 앱 아이콘 + 갤럭시/아이폰 2줄 안내 + `📲 설치·공유 페이지 열기 →` 링크 버튼(새 탭)
+- `app.py`:
+  - 로그인 전 화면: `❓ 처음 오셨나요?` 아래 접이식 **`📲 홈 화면에 앱으로 설치 · 친구에게 공유`**
+  - 로그인 후 모든 화면 맨 아래: 접이식 **`📲 앱 설치 · 친구에게 공유`**
+  - 두 안내 모두 펼치면 설치 카드 + 친구에게 보낼 링크의 복사용 코드 블록(`st.code`의 복사 버튼으로 링크 복사)
+  - `page_icon`을 🏃 이모지 → `assets/icon-192.png`(RunEveryDay 앱 아이콘)로
+- `.streamlit/config.toml`: `[server] enableStaticServing = true` + `static/`(icon-192/512·apple-touch-icon·favicon.ico)
+  → `https://sj-active.streamlit.app/app/static/icon-192.png` 로 제공(설치 카드 아이콘)
+- DB·기존 컬렉션·기존 기록/회원/사진은 전혀 건드리지 않는다(새 컬렉션·필드 없음). 테스트는 mongomock만 사용.
+
+### 한계 (정직하게 남겨 둠)
+
+- **Streamlit 무료 서버 슬립**: 한동안 접속이 없으면 잠들어 첫 화면이 10~40초 걸릴 수 있다(설치 페이지가 미리 깨워 둠).
+  플레이스토어 앱이 아니므로 백그라운드 상시 실행·푸시 알림은 없다.
+- **백그라운드 GPS**: 브라우저 기반이라 화면을 끄거나 다른 앱으로 오래 가면 실시간 측정이 끊길 수 있다
+  (앱 내 `화면 꺼짐 방지(wake lock)`로 보완). 이는 네이티브 앱(옵션 2)으로 가야 없어지는 한계.
+- 홈 화면 아이콘 실행 → Streamlit으로 넘어갈 때 크롬/사파리가 얇은 주소 표시줄을 띄울 수 있다(다른 도메인 이동).
+- iOS는 크롬이 아니라 **사파리**에서 홈 화면에 추가해야 웹앱처럼 열린다(안내에 반영).
+
+### v3.3.1 배포 확인 체크리스트
+
+1. `https://dopahyomin.site/runeveryday/` → HTTP 200, 모바일 390px에서 카드형 설치 페이지 + OG 이미지
+2. `manifest.webmanifest`(200, `application/manifest+json`), `sw.js`(200, JS), `icon-192/512.png`(200, `image/png`)
+3. `https://sj-active.streamlit.app/app/static/icon-192.png` → 200
+4. 로그인 화면 접이식 `📲 홈 화면에 앱으로 설치 · 친구에게 공유` → 펼치면 카드 + 링크 코드 블록, 링크 클릭 → 설치 페이지 새 탭
+5. 로그인 후 화면 맨 아래 `📲 앱 설치 · 친구에게 공유` → 같은 카드, 하단 푸터 `v3.3.1`
+6. `python3 -m pytest -q` 전체 통과(457 passed = 기존 451 + v3.3.1 6)

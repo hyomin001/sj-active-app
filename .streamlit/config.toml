@@ -8,6 +8,8 @@ font = "sans serif"
 
 [server]
 headless = true
+# v3.3.1 — static/ 폴더의 앱 아이콘 등을 /app/static/<파일> 로 제공(설치 카드·소개용)
+enableStaticServing = true
 
 [browser]
 gatherUsageStats = false

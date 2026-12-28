@@ -575,4 +575,5 @@ def test_edit_form_can_replace_segments_via_text_and_switch_outdoor_clears_them(
 
 
 def test_version_is_v330():
-    assert APP_VERSION == "3.3.0"
+    # v3.3.1(PWA 설치·공유)이 이어지며 버전은 3.3.1 — 3.3.0 러닝머신 구간 기능은 그대로다
+    assert APP_VERSION == "3.3.1"

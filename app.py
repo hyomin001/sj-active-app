@@ -5,16 +5,21 @@ pages/ 폴더 대신 st.session_state["page"] 값으로 화면을 골라 그리�
 Streamlit Cloud에서 main file path = app.py 로 배포하면 된다.
 """
 import datetime as dt
+from pathlib import Path
 
 import streamlit as st
 import streamlit.components.v1 as components  # noqa: F401  (확장용)
 
 from utils import db, logic, session, ui, liverun
 from utils import diag
-from utils.constants import APP_NAME, APP_TAGLINE, APP_VERSION, region_choices, SECURITY_QUESTIONS
+from utils.constants import (APP_NAME, APP_TAGLINE, APP_VERSION, APP_INSTALL_URL,
+                             region_choices, SECURITY_QUESTIONS)
 from utils.flash import flash, show_flashes
 
-st.set_page_config(page_title="RunEveryDay · 오픈 러닝 플랫폼", page_icon="🏃",
+# v3.3.1 — 브라우저 탭 파비콘도 RunEveryDay 앱 아이콘으로(주소창·홈 화면 추가 시 같은 아이콘)
+_APP_ICON = Path(__file__).resolve().parent / "assets" / "icon-192.png"
+st.set_page_config(page_title="RunEveryDay · 오픈 러닝 플랫폼",
+                   page_icon=str(_APP_ICON) if _APP_ICON.exists() else "🏃",
                    layout="centered", initial_sidebar_state="collapsed")
 
 ui.apply_theme()
@@ -168,6 +173,19 @@ def _auth_screen():
 - 비밀번호를 잊었다면 **비밀번호 찾기** 탭에서 가입할 때 고른 보안 질문에 답하면 돼요.
 - 로그인하면 화면 위에 **❓도움말** 버튼이 있어요. AI 코치·코스 지도·오픈 레이스까지 한 번에 볼 수 있어요.
 """)
+    _install_guide("📲 홈 화면에 앱으로 설치 · 친구에게 공유")
+
+
+def _install_guide(label: str = "📲 앱 설치 · 친구에게 공유") -> None:
+    """v3.3.1 — 폰 홈 화면 앱(PWA) 설치·친구 공유 안내(접어 둔 상태, 방해되지 않게).
+
+    펼치면 설치 카드(갤럭시·아이폰 2줄 안내 + 페이지 링크)와 친구에게 보낼 주소의
+    복사용 코드 블록(Streamlit 코드 블록의 복사 버튼으로 링크 복사)이 나온다.
+    """
+    with st.expander(label):
+        ui.md(ui.install_card())
+        st.caption("🔗 친구에게 보낼 링크 · 오른쪽 위 복사 버튼을 누르면 그대로 복사돼요")
+        st.code(APP_INSTALL_URL, language=None)
 
 
 NAV = [
@@ -392,6 +410,8 @@ def main():
         st.error("화면을 그리는 중 문제가 생겼어요. 새로고침 해보시고, 계속되면 운영진에게 알려주세요.")
         with st.expander("오류 상세"):
             st.code(f"{type(exc).__name__}: {exc}")
+
+    _install_guide()
 
     ui.md(f"""
 <div style="text-align:center;margin-top:26px;color:#5E6C72;font-size:10.5px">

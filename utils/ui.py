@@ -12,7 +12,8 @@ import html
 import streamlit as st
 
 from utils import loading, logic, treadmill
-from utils.constants import TREADMILL_BADGE, area_label, is_treadmill
+from utils.constants import (TREADMILL_BADGE, APP_INSTALL_URL, APP_INSTALL_STEPS_ANDROID,
+                             APP_INSTALL_STEPS_IOS, area_label, is_treadmill)
 
 VOLT = "#B6FF3B"
 CYAN = "#38E1FF"
@@ -422,6 +423,17 @@ div[class*="st-key-mainnav"] .stButton > button[kind="primary"]{
 .sj-welcome .e{ font-size:24px; flex:0 0 auto; }
 .sj-welcome .h{ font-weight:900; font-size:14.5px; }
 .sj-welcome .d{ font-size:12px; color:#C9D3CD; margin-top:2px; }
+/* ---------- v3.3.1 홈 화면 앱(PWA) 설치 · 공유 카드 ---------- */
+.sj-install{ display:flex; gap:13px; align-items:flex-start; }
+.sj-install .sj-install-icon{ width:56px; height:56px; border-radius:15px; flex:0 0 auto;
+  box-shadow:0 8px 22px rgba(0,0,0,.45), 0 0 0 1px rgba(182,255,59,.22); }
+.sj-install .sj-install-body{ flex:1; min-width:0; }
+.sj-install .sj-install-steps{ margin-top:9px; display:grid; gap:5px; font-size:12px; color:#C9D3CD; line-height:1.45; }
+.sj-install .sj-install-link{ display:block; text-align:center; margin-top:11px; padding:11px 12px; border-radius:13px;
+  background:linear-gradient(135deg, #C8FF55, #9BE81F); color:#0B1206 !important; font-weight:900; font-size:13.5px;
+  text-decoration:none !important; box-shadow:0 8px 22px rgba(182,255,59,.18); }
+.sj-install .sj-install-link:hover{ filter:brightness(1.05); }
+@media (max-width: 420px){ .sj-install{ gap:10px; } .sj-install .sj-install-icon{ width:46px; height:46px; border-radius:12px; } }
 
 /* ---------- 대회 카드 ---------- */
 .sj-mara{ border-radius:20px; border:1px solid var(--line); padding:15px; margin-bottom:10px;
@@ -703,7 +715,7 @@ def help_guide() -> str:
   <div class="sj-h2" style="margin:10px 0 2px">RunEveryDay, 이렇게 쓰면 돼요</div>
   <div class="sj-muted" style="font-size:12px">처음 온 러너도 오늘 바로 기록을 남기고 AI 코치에게 피드백을 받을 수 있어요.</div>
   {body}
-  <div class="sj-help-tip">💡 팁 · 기록은 하루 여러 번 올려도 되고, 사진·톡방·댓글에도 EXP가 붙어요. 화면이 잠깐 멈춘 것처럼 보일 땐 "불러오는 중이에요..." 표시가 뜨니 기다리면 돼요. 막히면 운영진(관리자)에게 물어보세요.</div>
+  <div class="sj-help-tip">💡 팁 · 기록은 하루 여러 번 올려도 되고, 사진·톡방·댓글에도 EXP가 붙어요. 화면이 잠깐 멈춘 것처럼 보일 땐 "불러오는 중이에요..." 표시가 뜨니 기다리면 돼요. 막히면 운영진(관리자)에게 물어보세요. 폰 홈 화면에 앱처럼 설치하고 싶다면 화면 맨 아래 <b>📲 앱 설치 · 친구에게 공유</b>를 펼쳐 보세요.</div>
 </div>"""
 
 
@@ -714,6 +726,28 @@ def welcome_banner() -> str:
   <div style="flex:1;min-width:0">
     <div class="h">처음이신가요? 1분이면 다 익혀요</div>
     <div class="d">러닝 기록 · 미션 · 대회 · 톡방까지, 도움말에서 한 번에 볼 수 있어요.</div>
+  </div>
+</div>"""
+
+
+def install_card() -> str:
+    """v3.3.1 — 폰 바탕화면에 앱처럼 설치(PWA)하고 친구에게 공유하는 안내 카드.
+
+    로그인 전 화면과 모든 화면 하단의 접이식 안내(📲) 안에 넣으며, 카드 전체가 아니라
+    링크 버튼만 설치·공유 페이지로 이동한다. 설치 페이지: GitHub Pages(무료 HTTPS)의 PWA 런처.
+    """
+    return f"""
+<div class="sj-card sj-install">
+  <img class="sj-install-icon" src="app/static/icon-192.png" alt="RunEveryDay 앱 아이콘" width="56" height="56" />
+  <div class="sj-install-body">
+    <div class="sj-row"><span class="sj-chip volt">📲 홈 화면 앱 설치</span><span class="sj-chip cyan">🔗 친구 공유</span></div>
+    <div style="font-weight:900;font-size:14.5px;margin-top:8px">RunEveryDay를 폰 바탕화면에 앱처럼 설치하세요</div>
+    <div class="sj-muted" style="margin-top:3px">주소창 없이 전체 화면으로 열리고, 웹·앱이 같은 기록을 써요.</div>
+    <div class="sj-install-steps">
+      <div>🤖 <b>갤럭시·안드로이드</b> · {esc(APP_INSTALL_STEPS_ANDROID)}</div>
+      <div>🍎 <b>아이폰</b> · {esc(APP_INSTALL_STEPS_IOS)}</div>
+    </div>
+    <a class="sj-install-link" href="{esc(APP_INSTALL_URL)}" target="_blank" rel="noopener">📲 설치·공유 페이지 열기 →</a>
   </div>
 </div>"""
 

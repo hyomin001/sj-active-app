@@ -1,4 +1,8 @@
 # -*- coding: utf-8 -*-
+# 2026-12-28: RunEveryDay v3.3.1 — 홈 화면 앱(PWA) 설치 · 친구 공유
+#   · 📲 설치·공유 페이지: https://dopahyomin.site/runeveryday/ (GitHub Pages, 무료 HTTPS)
+#   · 로그인 화면·모든 화면 하단에 '📲 홈 화면에 앱으로 설치 · 친구에게 공유' 접이식 안내 + 복사용 링크
+#   · 앱 아이콘(assets/icon-192.png)을 파비콘으로, static/ 정적 제공(enableStaticServing) 켜기
 # 2026-12-28: RunEveryDay v3.3.0 — 러닝머신 구간·인터벌 상세 기록
 #   · utils/treadmill.py: 구간 모델·반복 전개·통계(거리/시간/페이스)·한 줄 파서·압축 요약·인라인 SVG 계단 그래프
 #   · 기록 화면: 🧩 구간·인터벌 상세 기록(한 줄 빠른 입력 / 구간표 편집 / 실시간 요약 배지 / 거리·시간 칸에 적용)
@@ -44,7 +48,12 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.3.0"
+APP_VERSION = "3.3.1"
+# v3.3.1 — 홈 화면에 앱처럼 설치(PWA)하고 친구에게 공유하는 페이지·본체 주소
+APP_INSTALL_URL = "https://dopahyomin.site/runeveryday/"
+APP_WEB_URL = "https://sj-active.streamlit.app/"
+APP_INSTALL_STEPS_ANDROID = "크롬 오른쪽 위 ⋮ → 앱 설치(또는 홈 화면에 추가) → 설치"
+APP_INSTALL_STEPS_IOS = "사파리 아래 공유 ↑ → 홈 화면에 추가 → 추가"
 # 앱 이름만 바뀌었다: 주소(sj-active.streamlit.app)·저장소(sj-active-app)·DB(sj_active)·쿠키(sj_session)는 그대로.
 APP_NAME_KO = "런에브리데이"
 DEFAULT_INVITE_CODE = "RUNEVERYDAY"
