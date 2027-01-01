@@ -47,9 +47,13 @@ def seeded():
     admin = db.get_user_row(admin_doc)
     mate = db.get_user_row(mate_doc)
 
-    assert db.save_run(admin, "2026-12-04", 10.4, 0, 55, 0, course="수원천 러닝코스",
+    # 날짜가 고정값이면 달이 바뀔 때 '이번 달 순위(경주 트랙)'에서 빠져 테스트가 깨진다 → 오늘 기준 상대 날짜
+    # (1일에는 어제가 지난달이므로 그때는 같은 날 두 사람의 기록으로 둔다)
+    today = logic.today_kst()
+    mate_day = logic.date_kst(-1) if logic.date_kst(-1)[:7] == today[:7] else today
+    assert db.save_run(admin, today, 10.4, 0, 55, 0, course="수원천 러닝코스",
                        memo="아침 공기 좋음", run_time="19:00", share_chat=True)[0]
-    assert db.save_run(mate, "2026-12-03", 8.2, 0, 48, 30, course="광교호수공원",
+    assert db.save_run(mate, mate_day, 8.2, 0, 48, 30, course="광교호수공원",
                        run_time="07:00", share_chat=False)[0]
     # 내가 쓴 메시지(= 말풍선이 깨지던 케이스)
     assert db.send_message("전체톡", admin, "TEST")[0]

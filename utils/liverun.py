@@ -40,6 +40,13 @@ Python(`handle_return`)이 `db.save_run`으로 저장한다 → EXP·포인트·
 
 v3.2.5 — 측정 완료 화면에 **🌍 지도에 경로 공개** 체크박스(기본 켜짐)를 넣어, 실시간 측정
 기록도 지도(코스 지도 · 러너들의 GPX 기록)에 공개할지 고를 수 있다(`lrp=1|0`).
+
+v3.4.0 — 측정 완료(`finish()`) 화면에서 **🎬 경로 리플레이 (Canvas)** 가 자동 재생된다.
+뛴 좌표를 출발(S)→도착(F)까지 약 7초에 걸쳐 네온 볼트 선으로 그려 주고, 누적 거리·경과 시간·
+평균/구간 페이스를 HUD로 함께 올린다. ▶재생/⏸일시정지 · 🔁처음부터 · 1x/2x · 🎬 영상으로 저장
+(`canvas.captureStream(30)` + `MediaRecorder`, mp4 우선 → webm)을 지원한다. 캔버스 엔진은
+`utils/replay.py`의 `REPLAY_JS` 하나를 저장된 기록 화면(`views/runs.py`)과 같이 쓴다.
+녹화 중에도 `💾 달리기 종료 & 저장`을 누르면 녹화를 중단하고 정상 저장으로 넘어간다.
 """
 from __future__ import annotations
 
@@ -52,10 +59,11 @@ from typing import Iterable, Optional
 import streamlit as st
 import streamlit.components.v1 as components
 
-from utils import db, logic
+from utils import db, logic, replay
 
-# 오버레이 DOM 구조(배너 안내 토글·저장 대기 안내)가 바뀌면 올린다 — 부모 문서에 남은 옛 오버레이를 버리고 새로 그린다.
-LIVE_VERSION = "4"
+# 오버레이 DOM 구조(배너 안내 토글·저장 대기 안내·리플레이 캔버스)가 바뀌면 올린다 — 부모 문서에 남은 옛 오버레이를 버리고 새로 그린다.
+LIVE_VERSION = "5"
+
 
 # ---- 수집·저장 규칙(브라우저 JS와 같은 값 — 양쪽 테스트로 맞춘다) ----
 ACC_GOOD_M = 30.0         # 이 안쪽이면 배지 '정밀'
@@ -648,6 +656,21 @@ _CSS = """
  padding:12px 6px;text-align:center;background:rgba(255,255,255,.045);}
 #sj-live-root .sjlv-sum span{display:block;font-weight:900;font-size:21px;font-variant-numeric:tabular-nums;}
 #sj-live-root .sjlv-sum small{font-size:10.5px;color:#8A99A0;font-weight:700;}
+/* v3.4.0 — 완료 화면 경로 리플레이 캔버스와 컨트롤 */
+#sj-live-root .sjlv-replaycanvas{display:block;width:100%;max-width:min(100%,52vh);aspect-ratio:1/1;height:auto;
+ margin:0 auto;border-radius:18px;border:1px solid rgba(255,255,255,.10);background:#0A0D0E;touch-action:pan-y;}
+#sj-live-root .sjlv-replaymsg{display:none;border:1px dashed rgba(255,255,255,.18);border-radius:16px;
+ padding:18px 14px;text-align:center;font-size:12.5px;font-weight:700;color:#8A99A0;line-height:1.5;}
+#sj-live-root .sjlv-replayctl{display:grid;grid-template-columns:1.15fr .9fr .55fr 1.45fr;gap:6px;}
+#sj-live-root .sjlv-rbtn{appearance:none;border:1px solid rgba(255,255,255,.14);background:rgba(255,255,255,.06);
+ color:#F2F5EF;font-weight:800;font-size:12.5px;padding:11px 4px;border-radius:12px;font-family:inherit;
+ line-height:1.2;white-space:nowrap;}
+#sj-live-root .sjlv-rbtn.primary{background:#B6FF3B;color:#0A0D10;border-color:#B6FF3B;}
+#sj-live-root .sjlv-rbtn:active{transform:scale(.98);}
+#sj-live-root .sjlv-rbtn:disabled{opacity:.55;}
+#sj-live-root .sjlv-replaystatus{min-height:16px;font-size:11.5px;font-weight:700;color:#8A99A0;
+ text-align:center;line-height:1.4;word-break:break-all;}
+#sj-live-root .sjlv-replaystatus.ok{color:#B6FF3B;}
 #sj-live-root .sjlv-label{font-size:11.5px;color:#8A99A0;font-weight:800;}
 #sj-live-root .sjlv-input{width:100%;padding:13px 14px;border-radius:13px;border:1px solid rgba(255,255,255,.16);
  background:#131A1E;color:#F2F5EF;font-size:16px;font-family:inherit;}
@@ -750,6 +773,15 @@ _TPL = """
       <div><span data-el="dtime">00:00</span><small>시간</small></div>
       <div><span data-el="dpace">--'--"</span><small>/km 평균</small></div>
     </div>
+    <canvas class="sjlv-replaycanvas" data-el="replaycanvas" width="720" height="720" aria-label="경로 리플레이"></canvas>
+    <div class="sjlv-replaymsg" data-el="replaymsg"></div>
+    <div class="sjlv-replayctl" data-el="replayctl">
+      <button class="sjlv-rbtn" type="button" data-act="replaytoggle" data-el="replaytoggle">▶ 재생</button>
+      <button class="sjlv-rbtn" type="button" data-act="replayrestart">🔁 처음부터</button>
+      <button class="sjlv-rbtn" type="button" data-act="replayspeed" data-el="replayspeed">1x</button>
+      <button class="sjlv-rbtn primary" type="button" data-act="replaysave" data-el="replaysave">🎬 영상으로 저장</button>
+    </div>
+    <div class="sjlv-replaystatus" data-el="replaystatus"></div>
     <div class="sjlv-label">코스 이름 (선택)</div>
     <input class="sjlv-input" data-el="course" placeholder="예: 수원천 야간런" maxlength="40">
     <label class="sjlv-check"><input type="checkbox" data-el="public" checked> 🌍 지도에 경로 공개 (다른 러너도 코스를 볼 수 있어요)</label>
@@ -786,6 +818,10 @@ _CONTROLLER = r"""
 var P = window, D = document, N = navigator;
 var KEY = '__sjLiveRun';
 
+/* v3.4.0 — 경로 리플레이 캔버스 엔진(utils/replay.py의 REPLAY_JS 하나를 저장된 기록 화면과 같이 쓴다) */
+var RER = null;
+try { if (CONF.replayJs) RER = (new P.Function(CONF.replayJs))(); } catch (e) { RER = null; }
+
 /* v3.2.2 이하 버전은 오버레이를 최상위 문서에 심었다 — 남아 있으면 걷어 낸다(저장 멈춤 화면 포함) */
 (function sweepLegacy(){
   try {
@@ -810,7 +846,7 @@ var state = {
   watchId: null, wake: null, timer: null, lastDraftAt: 0, lastAcc: null,
   hiddenAt: 0, toastTimer: null, discardArmed: 0, holdTimer: null,
   screen: 'start', hasPos: false, lastPos: null, mapZoomed: false, mapMode: null,
-  saveUrl: '', saveTries: 0, saveTimer: null
+  saveUrl: '', saveTries: 0, saveTimer: null, replay: null
 };
 var map = null, mapOk = false, meMarker = null, accCircle = null, trackLine = null;
 
@@ -1213,10 +1249,80 @@ function finish(){
   if (el('dtime')) el('dtime').textContent = fmtTime(ms);
   if (el('dpace')) el('dpace').textContent = fmtPace(pace);
   setScreen('done');
+  mountReplay();
 }
 function more(){
+  replayCancel();
   if (state.pauseAt) { state.pausedMs += Date.now() - state.pauseAt; state.pauseAt = 0; }
   begin(true);
+}
+
+/* ---------- v3.4.0 완료 화면 경로 리플레이 ---------- */
+function setReplayStatus(text){
+  var st = el('replaystatus');
+  if (!st) return;
+  st.textContent = text || '';
+  st.className = 'sjlv-replaystatus' + (text && text.indexOf('✅') === 0 ? ' ok' : '');
+}
+function onReplayState(s){
+  var tb = el('replaytoggle'), sb = el('replayspeed'), sv = el('replaysave'), rb = q('[data-act="replayrestart"]');
+  var rec = !!s.recording;
+  if (tb) { tb.textContent = s.playing ? '⏸ 일시정지' : '▶ 재생'; tb.disabled = rec; }
+  if (sb) { sb.textContent = s.speed + 'x'; sb.disabled = rec; }
+  if (rb) rb.disabled = rec;
+  if (sv) { sv.disabled = rec; sv.textContent = rec ? '🎬 저장 중…' : '🎬 영상으로 저장'; }
+}
+function replayDateStr(){
+  try {
+    var d = new Date(state.startedMs || Date.now());
+    return d.getFullYear() + '-' + pad2(d.getMonth() + 1) + '-' + pad2(d.getDate());
+  } catch (e) { return ''; }
+}
+function mountReplay(){
+  var cv = el('replaycanvas'), msg = el('replaymsg'), box = el('replayctl');
+  if (state.replay) { try { state.replay.dispose(); } catch (e) {} state.replay = null; }
+  var pts = [];
+  for (var i = 0; i < state.points.length; i++) {
+    var p = state.points[i];
+    pts.push([p.la, p.lo, p.t]);
+  }
+  if (!RER || pts.length < 2) {
+    if (cv) cv.style.display = 'none';
+    if (box) box.style.display = 'none';
+    if (msg) {
+      msg.style.display = 'block';
+      msg.textContent = (!RER) ? '이 브라우저에서는 리플레이를 그릴 수 없어요.'
+                               : '경로가 너무 짧아 리플레이를 생략했어요. (GPS 좌표 2개 이상 필요)';
+    }
+    setReplayStatus('');
+    return;
+  }
+  if (msg) msg.style.display = 'none';
+  if (cv) cv.style.display = 'block';
+  if (box) box.style.display = 'grid';
+  var courseEl = el('course');
+  var course = (courseEl && String(courseEl.value || '').trim()) || '실시간 측정';
+  try {
+    state.replay = RER.mount(cv, {
+      points: pts,
+      distanceM: state.distanceM,
+      durationSec: (state.frozenMs !== null ? state.frozenMs : elapsedMs()) / 1000,
+      date: replayDateStr(),
+      course: course,
+      autoplay: true,
+      onState: onReplayState,
+      onStatus: setReplayStatus
+    });
+  } catch (e) {
+    state.replay = null;
+    if (cv) cv.style.display = 'none';
+    if (box) box.style.display = 'none';
+    if (msg) { msg.style.display = 'block'; msg.textContent = '리플레이를 그리지 못했어요.'; }
+  }
+}
+function replayCancel(){
+  if (state.replay) { try { state.replay.cancel(); } catch (e) {} }
+  setReplayStatus('');
 }
 
 /* ---------- 결과 전달(앱으로 돌아가기) ---------- */
@@ -1252,6 +1358,8 @@ function buildQuery(limit){
   return params.join('&');
 }
 function save(){
+  /* v3.4.0 — 리플레이 녹화 중이어도 저장을 누르면 녹화를 중단하고 바로 정상 저장으로 넘어간다 */
+  replayCancel();
   if (!state.startedMs) { toast('저장할 측정 기록이 없어요. 먼저 측정을 시작해 주세요.'); return; }
   if (state.frozenMs === null) state.frozenMs = elapsedMs();
   var query = '';
@@ -1359,6 +1467,7 @@ function discard(){
   }
   lsDel();
   state.discardArmed = 0;
+  replayCancel();
   forceClose();
 }
 
@@ -1395,6 +1504,10 @@ function onClick(ev){
                         setScreen('lock'); return; }
   if (act === 'guide') { toggleGuide(); return; }
   if (act === 'stop') { finish(); return; }
+  if (act === 'replaytoggle') { if (state.replay) state.replay.toggle(); return; }
+  if (act === 'replayrestart') { if (state.replay) state.replay.restart(); return; }
+  if (act === 'replayspeed') { if (state.replay) state.replay.cycleSpeed(); return; }
+  if (act === 'replaysave') { if (state.replay) state.replay.startRecording(); return; }
   if (act === 'more') { more(); return; }
   if (act === 'save') { save(); return; }
   if (act === 'saveretry') { showSaveWait(false); goSave(); return; }
@@ -1461,6 +1574,7 @@ function draftSaveNow(){
   if (el('dtime')) el('dtime').textContent = fmtTime(ms);
   if (el('dpace')) el('dpace').textContent = fmtPace(pace);
   setScreen('done');
+  mountReplay();
 }
 
 function onVis(){
@@ -1501,9 +1615,16 @@ function buildRoot(){
     hold.addEventListener('contextmenu', function(e){ e.preventDefault(); });
   }
   D.addEventListener('visibilitychange', onVis);
+  var courseInput = el('course');
+  if (courseInput) courseInput.addEventListener('input', function(){
+    if (state.replay) {
+      try { state.replay.setMeta({course: String(courseInput.value || '').trim() || '실시간 측정'}); } catch (e) {}
+    }
+  });
   loadLeaflet();
 }
 function hide(){
+  replayCancel();
   if (root) root.style.display = 'none';
   if (!state.running) { stopWatch(); releaseWake(); }
   if (typeof P.__sjLiveHidden === 'function') P.__sjLiveHidden();
@@ -1522,6 +1643,8 @@ function destroy(){
   releaseWake();
   if (state.timer) { clearInterval(state.timer); state.timer = null; }
   holdStop();
+  replayCancel();
+  if (state.replay) { try { state.replay.dispose(); } catch (e) {} state.replay = null; }
   D.removeEventListener('visibilitychange', onVis);
   if (map) { try { map.remove(); } catch (e) {} }
   map = null; mapOk = false; meMarker = null; accCircle = null; trackLine = null;
@@ -1589,6 +1712,7 @@ def panel_html(user: dict, nonce: int) -> str:
         "pCourse": PARAM_COURSE,
         "pShare": PARAM_SHARE,
         "pPublic": PARAM_PUBLIC,
+        "replayJs": replay.REPLAY_JS,
     }
     return (_PANEL_HTML
             .replace("__CONF__", json.dumps(conf, ensure_ascii=False))

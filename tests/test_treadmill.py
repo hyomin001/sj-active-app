@@ -125,14 +125,18 @@ def test_save_treadmill_run_ignores_gps_and_records_type():
 
 def test_treadmill_runs_count_in_stats_rankings_and_feed_not_on_map():
     me = make_user()
-    _ok, _msg, rid_tm = db.save_run(me, logic.today_kst(), 4.0, 0, 24, 0, run_type="treadmill")
-    _ok, _msg, rid_out = db.save_run(me, logic.date_kst(-1), 5.0, 0, 30, 0,
+    today = logic.today_kst()
+    # 이번 달 순위에 두 기록이 모두 잡혀야 한다 — 1일에는 어제가 지난달이므로 그때는 오늘 날짜를 쓴다
+    # (러닝 유형이 다르면 같은 날짜여도 중복 저장으로 막히지 않는다)
+    out_date = logic.date_kst(-1) if logic.date_kst(-1)[:7] == today[:7] else today
+    _ok, _msg, rid_tm = db.save_run(me, today, 4.0, 0, 24, 0, run_type="treadmill")
+    _ok, _msg, rid_out = db.save_run(me, out_date, 5.0, 0, 30, 0,
                                      route_points=[[37.26, 127.03], [37.27, 127.04]],
                                      share_public=True, source="gpx")
 
     totals = db.user_totals(me["id"])
     assert totals["total_km"] == 9.0 and totals["run_count"] == 2
-    assert db.heatmap_days(me["id"], 2)[logic.today_kst()] == 4.0
+    assert db.heatmap_days(me["id"], 2)[today] == (4.0 if out_date != today else 9.0)
     row = next(r for r in db.ranking_month_distance() if r["user_id"] == me["id"])
     assert row["km"] == 9.0
 

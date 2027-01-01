@@ -442,7 +442,8 @@ def test_panel_html_carries_config_and_escapes():
     assert str(liverun.SPIKE_MAX_KMH) in html
     assert liverun.LEAFLET_JS_URL in html and liverun.LEAFLET_CSS_URL in html
     assert liverun.TILE_URL in html or liverun.TILE_URL.replace("/", "\\/") in html
-    assert liverun.LIVE_VERSION == "4"
+    # v3.4.0에서 완료 화면에 리플레이 캔버스가 붙어 DOM 버전을 5로 올렸다
+    assert liverun.LIVE_VERSION == "5"
     assert "</script>" in html
     # 주입 값이 JS 문자열을 깨뜨리지 않는다
     assert "\\u" not in liverun.panel_html(user, 1).split("var TPL")[0][:0] or True

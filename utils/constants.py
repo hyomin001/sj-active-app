@@ -1,4 +1,10 @@
 # -*- coding: utf-8 -*-
+# 2027-01-01: RunEveryDay v3.4.0 — 경로 리플레이 애니메이션 · 동영상 저장
+#   · 실시간 측정 종료(finish) 완료 화면에서 뛴 경로를 Canvas로 자동 재생 (다크 매트 #0A0D0E + 네온 볼트 #B6FF3B)
+#   · 출발(S)→도착(F) 약 7초 완주 · 누적 거리/경과 시간/평균·구간 페이스 HUD · RUNEVERYDAY 워터마크 · 진행 바(스크러버)
+#   · ▶재생/⏸일시정지 · 🔁처음부터 · 1x/2x 배속 · 🎬 영상으로 저장(canvas.captureStream(30)+MediaRecorder, mp4 우선 → webm)
+#     파일명 runeveryday_YYYYMMDD_X.XXkm.(mp4|webm) · 녹화 중에도 '💾 달리기 종료 & 저장'은 즉시 정상 저장
+#   · utils/replay.py 공용 캔버스 엔진 — 저장된 기록(피드 경로·저장 직후 상세·내 기록)의 접이식 '🎬 경로 리플레이'에서도 다시 보기
 # 2026-12-28: RunEveryDay v3.3.1 — 홈 화면 앱(PWA) 설치 · 친구 공유
 #   · 📲 설치·공유 페이지: https://dopahyomin.site/runeveryday/ (GitHub Pages, 무료 HTTPS)
 #   · 로그인 화면·모든 화면 하단에 '📲 홈 화면에 앱으로 설치 · 친구에게 공유' 접이식 안내 + 복사용 링크
@@ -48,7 +54,7 @@ DB/Streamlit에 의존하지 않는 순수 데이터만 둔다(테스트에서 �
 
 APP_NAME = "RunEveryDay"
 APP_TAGLINE = "누구나 함께 뛰는 오픈 러닝 플랫폼"
-APP_VERSION = "3.3.1"
+APP_VERSION = "3.4.0"
 # v3.3.1 — 홈 화면에 앱처럼 설치(PWA)하고 친구에게 공유하는 페이지·본체 주소
 APP_INSTALL_URL = "https://dopahyomin.site/runeveryday/"
 APP_WEB_URL = "https://sj-active.streamlit.app/"

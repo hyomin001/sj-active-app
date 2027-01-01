@@ -4,8 +4,9 @@ import datetime as dt
 
 import pandas as pd
 import streamlit as st
+import streamlit.components.v1 as components
 
-from utils import card, coach, db, gpx, liverun, logic, mapview, treadmill, ui
+from utils import card, coach, db, gpx, liverun, logic, mapview, replay, treadmill, ui
 from utils.constants import (
     CHEER_EMOJIS,
     COURSES,
@@ -418,6 +419,9 @@ def _last_run_feedback(user: dict) -> None:
         mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "오늘 러닝"}],
                                         height=300), height=300)
         _gpx_download(run, key_prefix="last_run")
+        # v3.4.0 — 저장된 경로를 Canvas 리플레이로 다시 보고 동영상으로도 저장
+        with st.expander("🎬 경로 리플레이 · 다시 보기 (영상으로 저장도 돼요)"):
+            _route_replay(run)
     c1, c2 = st.columns(2)
     with c1:
         if st.button("🤖 AI 코치 자세히 보기", key="last_run_coach", type="primary", use_container_width=True):
@@ -455,6 +459,20 @@ def _live_run_section(user: dict) -> None:
     if opened:
         liverun.mount_panel(user, int(st.session_state.get("live_run_nonce", 0)))
         st.caption("측정 화면이 안 보이면 위의 '📡 실시간 측정 시작'을 다시 눌러 주세요.")
+
+
+# ---------------------------------------------------------------- 🎬 경로 리플레이 (v3.4.0)
+def _route_replay(run: dict) -> None:
+    """저장된 경로를 Canvas 리플레이(utils/replay.py)로 다시 보여 준다 — 영상 저장도 여기서."""
+    points = db.route_points_of(run)
+    if len(points) < 2:
+        st.caption(replay.TOO_SHORT_MESSAGE)
+        return
+    html = replay.replay_html(points, distance_km=run.get("distance_km"),
+                              duration_sec=run.get("duration_sec"),
+                              date_str=run.get("date") or "", course=run.get("course") or "",
+                              autoplay=False)
+    components.html(html, height=replay.DEFAULT_EMBED_HEIGHT, scrolling=False)
 
 
 # ---------------------------------------------------------------- GPX 내려받기
@@ -733,6 +751,9 @@ def _feed_tab(user: dict):
             mapview.show(mapview.routes_map([{"points": points, "label": run.get("course") or "러닝"}],
                                             height=280), height=280)
             st.caption("공개된 경로만 지도로 볼 수 있어요.")
+            # v3.4.0 — 저장된 경로를 Canvas 리플레이로 다시 보고 동영상으로도 저장
+            with st.expander("🎬 경로 리플레이 · 다시 보기 (영상으로 저장도 돼요)"):
+                _route_replay(run)
         if indoor and st.session_state.get("open_photo") == rid and photo_data is not None:
             st.image(photo_data, use_container_width=True)
             st.caption("📷 러닝머신 계기판 인증 사진")
@@ -811,10 +832,11 @@ def render(user: dict):
         st.session_state["runs_tab_pref"] = pref
     pref = st.session_state.get("runs_tab_pref") or "feed"
     want_record = (pref == "record") or bool(st.session_state.get("preset_course"))
-    # v3.3.0 — 내 기록 목록에서 ✏️ 수정·📷 사진 보기를 누르면 rereun 때 탭이 첫 탭으로 돌아가
-    #          버려서, 수정 중에는 🃏 러닝 카드 탭을 먼저 열어 편집 화면이 바로 보이게 한다.
+    # v3.3.0 — 내 기록 목록에서 ✏️ 수정·📷 사진 보기·🎬 리플레이를 누르면 rereun 뒤 탭이 첫 탭으로 돌아가
+    #          버려서, 열려 있는 동안에는 🃏 러닝 카드 탭을 먼저 열어 화면이 바로 보이게 한다.
     want_mine = (not want_record) and bool(st.session_state.get("edit_run_mine")
-                                            or st.session_state.get("open_mine_photo"))
+                                            or st.session_state.get("open_mine_photo")
+                                            or st.session_state.get("open_mine_replay"))
 
     RECORD_LABEL, FEED_LABEL, RANK_LABEL = "➕ 기록", "⚡ 피드", "🏆 랭킹"
     MINE_LABEL, HEAT_LABEL = "🃏 러닝 카드", "🔥 히트맵"
@@ -878,7 +900,8 @@ def render(user: dict):
                 m_km = sum(logic.to_float(r["distance_km"], 0) or 0 for r in month_runs)
                 # v3.3.0 — ✏️ 수정·📷 사진 보기를 누른 기록이 있는 달은 rereun 후에도 펼쳐 둔다
                 active_mine = {str(st.session_state.get("edit_run_mine") or ""),
-                               str(st.session_state.get("open_mine_photo") or "")}
+                               str(st.session_state.get("open_mine_photo") or ""),
+                               str(st.session_state.get("open_mine_replay") or "")}
                 month_open = any(str(r["_id"]) in active_mine for r in month_runs)
                 with st.expander(f'{logic.month_label(month)} · {len(month_runs)}회 · {logic.fmt_km(m_km)}km',
                                  expanded=month_open):
@@ -931,6 +954,16 @@ def render(user: dict):
                                 flash(msg, "success" if ok else "error")
                                 st.rerun()
                         _gpx_download(r, key_prefix="mine")
+                        # v3.4.0 — 경로가 저장된 야외 기록은 Canvas 리플레이로 다시 보고 영상으로도 저장
+                        if (not is_treadmill(r)) and len(db.route_points_of(r)) >= 2:
+                            replay_open = st.session_state.get("open_mine_replay") == str(r["_id"])
+                            if st.button("🎬 경로 리플레이", key=f"mreplay_{r['_id']}", use_container_width=True,
+                                         type="primary" if replay_open else "secondary"):
+                                current = st.session_state.get("open_mine_replay")
+                                st.session_state["open_mine_replay"] = None if current == str(r["_id"]) else str(r["_id"])
+                                st.rerun()
+                            if replay_open:
+                                _route_replay(r)
                         if st.session_state.get("edit_run_mine") == str(r["_id"]):
                             _run_edit_form(user, r, "mine")
 
