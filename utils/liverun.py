@@ -62,7 +62,7 @@ import streamlit.components.v1 as components
 from utils import db, logic, replay
 
 # 오버레이 DOM 구조(배너 안내 토글·저장 대기 안내·리플레이 캔버스)가 바뀌면 올린다 — 부모 문서에 남은 옛 오버레이를 버리고 새로 그린다.
-LIVE_VERSION = "5"
+LIVE_VERSION = "6"
 
 
 # ---- 수집·저장 규칙(브라우저 JS와 같은 값 — 양쪽 테스트로 맞춘다) ----

@@ -16,6 +16,8 @@
 > ① 로그인 전 화면·로그인 후 헤더 모두에 접속자 배지(첫 방문자도 활성도 확인) ② `db.total_user_count()`·`db.clear_presence()` 추가 — 로그아웃하면 접속자 수에서 즉시 빠짐 ③ 좁은 폭(≤768px)에서는 배지가 둘째 줄 가운데로 내려가 겹치지 않음
 > URL(`sj-active.streamlit.app`)·저장소명·DB(`sj_active`)·쿠키(`sj_session`)는 그대로이고, 브랜드 변경 전 초대코드 `RUNDAY`도 계속 통합니다.
 
+> **v3.4.1 (2027-01-02)**: **경로 리플레이 영상 길이(`00:03`) 버그를 수정했습니다.** Android Chrome의 `MediaRecorder(video/mp4)`는 조각 MP4(fMP4)로 떨어져 헤더 duration이 비거나 조각 길이만 적히면 갤러리 선택 화면이 영상을 `00:03`처럼 짧게 오인했습니다. ① 녹화를 `rec.start()`(timeslice 없음) + `videoBitsPerSecond: 4000000`으로 바꿔 조각 꼬임·모바일 인코더 부담을 줄이고 ② 녹화가 끝나면 브라우저 JS만으로(서버·외부 라이브러리 없이) Blob을 다시 씁니다 — fMP4는 **표준 flat MP4**로 평탄화(샘플 표 `stbl` 재구성, `mvhd`/`tkhd`/`mdhd` 재계산), 이미 flat인 MP4는 `mvhd`/`tkhd`/`mdhd`/`mehd` duration을 실제 경과 시간으로 보정, WebM은 `Segment/Info/Duration`을 유지·삽입(+`SeekHead`/`Cues` 위치 보정) ③ 기존 재생·일시정지·처음부터·배속·스크러버, `💾 달리기 종료 & 저장` 즉시 저장·임시기록 보존, 저장된 기록의 `🎬 경로 리플레이`는 그대로입니다.
+
 > **v3.4.0 (2027-01-01)**: **경로 리플레이 애니메이션 · 동영상 저장**을 추가했습니다.
 > ① 실시간 측정을 끝내고 **`⏹️ 달리기 종료 & 저장`을 누르면 완료 화면에서 뛴 경로가 Canvas로 쭈우우욱 그려집니다** — 다크 매트(`#0A0D0E`) + 네온 볼트(`#B6FF3B`), 좌표 그리드, 옅은 전체 경로 가이드, 출발(S)·도착(F) 핀, 발광하는 러너 점, 약 7초에 0→100% 완주
 > ② 캔버스 HUD에 **누적 거리(km) · 경과 시간(mm:ss) · 평균/구간 페이스('/km)** 가 진행률에 맞춰 실시간으로 오르고 `RUNEVERYDAY` 워터마크·날짜·코스명이 들어갑니다. 하단 진행 바는 **끌어서 이동(스크러버)**
@@ -224,7 +226,7 @@ sj-active-app/
 │   ├── card.py                 # 1080×1920 나의 러닝 카드(페이스별 5테마)·프로필 카드 (Pillow)
 │   ├── ui.py                   # 다크·스포티 테마 CSS + 공용 HTML 조각
 │   ├── loading.py              # 전역 로딩 오버레이(높이 0 컴포넌트 + parent DOM 감시)
-│   ├── replay.py               # v3.4.0 경로 리플레이 Canvas 엔진(REPLAY_JS) · 동영상 저장 · 독립 HTML
+│   ├── replay.py               # v3.4.1 경로 리플레이 Canvas 엔진(REPLAY_JS) · 녹화 duration 보정(flat MP4·WebM) · 독립 HTML
 │   └── flash.py                # 화면 전환 후 1회 알림
 ├── assets/fonts/               # NanumGothic Regular/Bold (카드 렌더링용, 레포 포함)
 ├── tests/                      # pytest 205개 (로직·뱃지·카드·DB·보안·투표·대회/D-day·명예의 전당·도움말·로딩 UI·모바일 내비·렌더링·읽기 캐시)

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""경로 리플레이 엔진 (v3.4.0) — 뛴 경로를 HTML5 Canvas로 쭈우우욱 그려 주고 동영상으로 저장한다.
+"""경로 리플레이 엔진 (v3.4.0 → v3.4.1) — 뛴 경로를 HTML5 Canvas로 쭈우우욱 그려 주고 동영상으로 저장한다.
 
 한 곳(`REPLAY_JS`)에서 만든 캔버스 엔진을 두 화면이 같이 쓴다.
   · 실시간 측정 종료 화면(`utils/liverun.py`의 완료 화면) — 종료하자마자 자동 재생(autoplay)
@@ -14,7 +14,14 @@
 동영상 저장
   · 30fps `canvas.captureStream(30)` → `MediaRecorder`, 포맷은 브라우저가 지원하는 것 자동 선택
     (`video/mp4` 우선 → `video/webm;codecs=vp9` → `video/webm;codecs=vp8` → `video/webm`)
-  · 저장을 누르면 처음부터 1회(약 7초) 완주를 녹화하고 `runeveryday_YYYYMMDD_X.XXkm.(mp4|webm)`로 내려받는다
+  · v3.4.1: `rec.start()`(timeslice 없음) + 4Mbps — 조각 헤더 꼬임·모바일 인코더 부담을 줄인다
+  · v3.4.1: 녹화가 끝나면 브라우저 안에서(서버·외부 라이브러리 없이) Blob의 컨테이너를 다시 쓴다
+    - MP4 fMP4(moof/mdat 여러 개) → 표준 flat(non-fragmented) MP4 (샘플 표 stbl 재구성, mvhd/tkhd/mdhd 재계산)
+    - 이미 flat인 MP4 → mvhd/tkhd/mdhd/mehd duration을 실제 경과 시간으로 보정
+    - WebM → EBML Segment/Info/Duration을 유지·갱신(없으면 삽입 + SeekHead/Cues 위치 보정)
+    → Android 갤러리·MediaStore가 영상 길이를 00:03처럼 짧게 오인하던 문제 해결
+  · 저장을 누르면 처음부터 1회(약 7.5초: 7초 완주 + 0.5초 도착 프레임 유지) 완주를 녹화하고
+    `runeveryday_YYYYMMDD_X.XXkm.(mp4|webm)`로 내려받는다
   · 미지원 브라우저에서는 에러 없이 화면 녹화를 안내한다
   · 캔버스에는 외부 이미지(지도 타일)를 전혀 그리지 않는다 → 캔버스가 외부 출처로 오염(taint)되지 않아
     `captureStream`이 어떤 브라우저에서도 깨지지 않는다. 배경은 벡터 그리드로 직접 그린다.
@@ -350,6 +357,510 @@ function fitText(c, text, maxW){
   return cut + '…';
 }
 
+  /* ---------- v3.4.1 녹화 파일 duration 보정 (MP4 · WebM, 100% 브라우저 JS) ----------
+     Android Chrome의 MediaRecorder(video/mp4)는 fragmented MP4(fMP4)로 떨어지고
+     mvhd/tkhd/mdhd/mehd의 duration이 비거나 일부 조각 길이만 적혀, 갤러리 선택 화면이
+     영상을 00:03처럼 짧게(또는 재생 불가) 오인하는 일이 있다. 녹화가 끝나면 Blob을
+     메모리에서 다시 써서
+       · fMP4(moof/mdat 여러 개) → 표준 flat(non-fragmented) MP4 (stbl 샘플 표 재구성)
+       · 이미 flat인 MP4 → mvhd/tkhd/mdhd/mehd duration을 실제 경과 시간 기준으로 보정
+       · WebM → Segment/Info/Duration(EBML) 유지·갱신(없으면 삽입)
+     서버·외부 라이브러리 없이 브라우저 안에서만 처리한다. */
+  function be32(b, i){ return ((b[i] << 24) | (b[i + 1] << 16) | (b[i + 2] << 8) | b[i + 3]) >>> 0; }
+  function be32s(b, i){ var v = be32(b, i); return v > 0x7FFFFFFF ? v - 4294967296 : v; }
+  function be64(b, i){ return be32(b, i) * 4294967296 + be32(b, i + 4); }
+  function putU32(b, i, v){ b[i] = (v >>> 24) & 255; b[i + 1] = (v >>> 16) & 255; b[i + 2] = (v >>> 8) & 255; b[i + 3] = v & 255; }
+  function putU64(b, i, v){ var hi = Math.floor(v / 4294967296), lo = v - hi * 4294967296; putU32(b, i, hi >>> 0); putU32(b, i + 4, lo >>> 0); }
+  function cc4(b, i){ return String.fromCharCode(b[i], b[i + 1], b[i + 2], b[i + 3]); }
+  function catBytes(parts){
+    var n = 0, i, o = 0;
+    for (i = 0; i < parts.length; i++) n += parts[i].length;
+    var out = new Uint8Array(n);
+    for (i = 0; i < parts.length; i++) { out.set(parts[i], o); o += parts[i].length; }
+    return out;
+  }
+  function mkBox(type, parts){
+    var body = catBytes(parts);
+    var out = new Uint8Array(8 + body.length);
+    putU32(out, 0, out.length);
+    out[4] = type.charCodeAt(0); out[5] = type.charCodeAt(1); out[6] = type.charCodeAt(2); out[7] = type.charCodeAt(3);
+    out.set(body, 8);
+    return out;
+  }
+  function zbytes(n){ return new Uint8Array(n); }
+
+  function mp4Boxes(b, start, end){
+    var out = [], i = start;
+    while (i + 8 <= end) {
+      var size = be32(b, i), typ = cc4(b, i + 4), hdr = 8;
+      if (size === 1) { if (i + 16 > end) break; size = be64(b, i + 8); hdr = 16; }
+      else if (size === 0) size = end - i;
+      if (size < hdr || i + size > end) break;
+      out.push({type: typ, start: i, size: size, ds: i + hdr, de: i + size});
+      i += size;
+    }
+    return out;
+  }
+  function mp4Find(boxes, type){ for (var i = 0; i < boxes.length; i++) if (boxes[i].type === type) return boxes[i]; return null; }
+  function mp4All(boxes, type){ var o = []; for (var i = 0; i < boxes.length; i++) if (boxes[i].type === type) o.push(boxes[i]); return o; }
+  function mp4Kids(b, box){ return mp4Boxes(b, box.ds, box.de); }
+  function mp4Field(b, box){ /* mvhd · mdhd: timescale + duration */
+    var v = b[box.ds], tsOff = box.ds + 4 + (v === 1 ? 16 : 8), duOff = tsOff + 4;
+    return {v: v, tsOff: tsOff, duOff: duOff, timescale: be32(b, tsOff), duration: v === 1 ? be64(b, duOff) : be32(b, duOff)};
+  }
+  function mp4WriteDur(b, v, duOff, ticks){
+    ticks = Math.max(0, Math.round(ticks || 0));
+    if (v === 1) putU64(b, duOff, ticks); else putU32(b, duOff, Math.min(4294967295, ticks));
+  }
+  function mp4WriteField(b, f, ticks){ mp4WriteDur(b, f.v, f.duOff, ticks); }
+  function mp4TkhdField(b, box){
+    var v = b[box.ds], duOff = box.ds + (v === 1 ? 28 : 20), idOff = box.ds + (v === 1 ? 20 : 12);
+    return {v: v, duOff: duOff, idOff: idOff, trackId: be32(b, idOff)};
+  }
+  function mp4ParseStts(b, stts){
+    var n = be32(b, stts.ds + 4), ticks = 0, i;
+    for (i = 0; i < n && stts.ds + 16 + i * 8 <= stts.de; i++) ticks += be32(b, stts.ds + 8 + i * 8) * be32(b, stts.ds + 12 + i * 8);
+    return ticks;
+  }
+  function mp4Rebuild(b, kids, replaceMap, dropMap, extra){
+    var parts = [], i, kb;
+    for (i = 0; i < kids.length; i++) {
+      kb = kids[i];
+      if (dropMap && dropMap[kb.type]) continue;
+      if (replaceMap && replaceMap[kb.type]) parts.push(replaceMap[kb.type]);
+      else parts.push(b.subarray(kb.start, kb.de));
+    }
+    if (extra) for (i = 0; i < extra.length; i++) parts.push(extra[i]);
+    return parts;
+  }
+  function mp4CopyBox(u8, box){
+    return new Uint8Array(u8.subarray(box.start, box.de));
+  }
+  function mp4Rel(box){ return {ds: box.ds - box.start, de: box.de - box.start, start: 0, size: box.size, type: box.type}; }
+
+  /* fMP4(moof 조각들) → 표준 flat MP4. 샘플 표(stts/stss/ctts/stsc/stsz/stco)를 새로 만든다. */
+  function mp4Flatten(u8, elapsedMs){
+    var top = mp4Boxes(u8, 0, u8.length);
+    var moov = mp4Find(top, 'moov'), moofs = mp4All(top, 'moof');
+    if (!moov || !moofs.length) return null;
+    var mk = mp4Kids(u8, moov);
+    var mvhd = mp4Find(mk, 'mvhd'), mvex = mp4Find(mk, 'mvex'), trak = mp4Find(mk, 'trak');
+    if (!mvhd || !mvex || !trak || mp4All(mk, 'trak').length !== 1) return null;
+    var tk = mp4Kids(u8, trak), tkhd = mp4Find(tk, 'tkhd'), mdia = mp4Find(tk, 'mdia');
+    if (!tkhd || !mdia) return null;
+    var dk = mp4Kids(u8, mdia), mdhd = mp4Find(dk, 'mdhd'), minf = mp4Find(dk, 'minf');
+    if (!mdhd || !minf) return null;
+    var nk = mp4Kids(u8, minf), stbl = mp4Find(nk, 'stbl');
+    if (!stbl) return null;
+    var sk = mp4Kids(u8, stbl), stsd = mp4Find(sk, 'stsd');
+    if (!stsd) return null;
+    var movieTs = mp4Field(u8, mvhd).timescale || 1000;
+    var mediaTs = mp4Field(u8, mdhd).timescale || 1000;
+    var trackId = mp4TkhdField(u8, tkhd).trackId;
+    var trexDur = 0, trexSize = 0, trexFlags = 0, mi;
+    var mvexKids = mp4Kids(u8, mvex);
+    for (mi = 0; mi < mvexKids.length; mi++) {
+      if (mvexKids[mi].type !== 'trex') continue;
+      var trx = mvexKids[mi];
+      if (be32(u8, trx.ds + 4) === trackId) {
+        trexDur = be32(u8, trx.ds + 12); trexSize = be32(u8, trx.ds + 16); trexFlags = be32(u8, trx.ds + 20);
+      }
+    }
+    var samples = [], sumDur = 0, tlStart = -1, tlEnd = 0, fi, ti, ri, k;
+    for (fi = 0; fi < moofs.length; fi++) {
+      var moof = moofs[fi], trafs = mp4All(mp4Kids(u8, moof), 'traf');
+      for (ti = 0; ti < trafs.length; ti++) {
+        var ck = mp4Kids(u8, trafs[ti]);
+        var tfhd = mp4Find(ck, 'tfhd'), tfdt = mp4Find(ck, 'tfdt'), truns = mp4All(ck, 'trun');
+        if (!tfhd || !truns.length) return null;
+        var tf = be32(u8, tfhd.ds) & 0xFFFFFF, p = tfhd.ds + 4;
+        if (be32(u8, p) !== trackId) return null;
+        p += 4;
+        var baseOff = moof.start;
+        if (tf & 0x000001) { baseOff = be64(u8, p); p += 8; }
+        if (tf & 0x000002) { p += 4; }
+        var dDur = trexDur, dSize = trexSize, dFlags = trexFlags;
+        if (tf & 0x000008) { dDur = be32(u8, p); p += 4; }
+        if (tf & 0x000010) { dSize = be32(u8, p); p += 4; }
+        if (tf & 0x000020) { dFlags = be32(u8, p); p += 4; }
+        var tbase = 0, hasTfdt = false;
+        if (tfdt) { hasTfdt = true; tbase = u8[tfdt.ds] === 1 ? be64(u8, tfdt.ds + 4) : be32(u8, tfdt.ds + 4); }
+        var cursor = baseOff, trafDur = 0;
+        for (ri = 0; ri < truns.length; ri++) {
+          var run = truns[ri];
+          var rv = u8[run.ds], rflags = be32(u8, run.ds) & 0xFFFFFF, q = run.ds + 4;
+          if (q + 4 > run.de) return null;
+          var cnt = be32(u8, q); q += 4;
+          var dOff = null, firstFl = null;
+          if (rflags & 0x000001) { if (q + 4 > run.de) return null; dOff = be32s(u8, q); q += 4; }
+          if (rflags & 0x000004) { if (q + 4 > run.de) return null; firstFl = be32(u8, q); q += 4; }
+          var runOff = (dOff === null) ? cursor : (baseOff + dOff);
+          for (k = 0; k < cnt; k++) {
+            var dur = dDur, sz = dSize, fl = dFlags, cto = 0;
+            if (rflags & 0x000100) { dur = be32(u8, q); q += 4; }
+            if (rflags & 0x000200) { sz = be32(u8, q); q += 4; }
+            if (rflags & 0x000400) { fl = be32(u8, q); q += 4; }
+            else if (k === 0 && firstFl !== null) fl = firstFl;
+            if (rflags & 0x000800) { cto = be32(u8, q); q += 4; if (rv === 1 && cto > 0x7FFFFFFF) cto -= 4294967296; }
+            if (q > run.de) return null;
+            if (!(sz > 0) || runOff < 0 || runOff + sz > u8.length) return null;
+            samples.push({off: runOff, size: sz, dur: dur, cto: cto, sync: ((fl & 0x00010000) === 0)});
+            runOff += sz; trafDur += dur; sumDur += dur;
+          }
+          cursor = runOff;
+        }
+        if (hasTfdt) {
+          if (tlStart < 0 || tbase < tlStart) tlStart = tbase;
+          if (tbase + trafDur > tlEnd) tlEnd = tbase + trafDur;
+        }
+      }
+    }
+    if (!samples.length) return null;
+    var totalDur = sumDur > 0 ? sumDur : ((tlStart >= 0 && tlEnd > tlStart) ? (tlEnd - tlStart) : 0);
+    var durMs = totalDur > 0 ? (totalDur / mediaTs * 1000) : 0;
+    var durOk = true, si;
+    for (si = 0; si < samples.length; si++) if (!(samples[si].dur > 0)) { durOk = false; break; }
+    /* 샘플 타임라인이 비었거나 실제 경과 시간과 크게 어긋나면 경과 시간(elapsedMs)을 기준으로 채운다 */
+    if (!durOk || durMs <= 0 || (elapsedMs > 0 && (durMs < elapsedMs * 0.4 || durMs > elapsedMs * 2.5))) {
+      if (elapsedMs > 0) {
+        var each = Math.max(1, Math.round(elapsedMs / 1000 * mediaTs / samples.length));
+        for (si = 0; si < samples.length; si++) samples[si].dur = each;
+        totalDur = each * samples.length; durMs = totalDur / mediaTs * 1000;
+      }
+    }
+    if (!(totalDur > 0)) return null;
+    var durSec = totalDur / mediaTs;
+    var i, j;
+
+    /* stts — 샘플 지속 시간 런렝스 */
+    var sttsRuns = [];
+    for (i = 0; i < samples.length; i++) {
+      var dv = samples[i].dur;
+      if (sttsRuns.length && sttsRuns[sttsRuns.length - 1].delta === dv) sttsRuns[sttsRuns.length - 1].count++;
+      else sttsRuns.push({count: 1, delta: dv});
+    }
+    var sttsPay = zbytes(8 + sttsRuns.length * 8);
+    putU32(sttsPay, 4, sttsRuns.length);
+    for (i = 0; i < sttsRuns.length; i++) { putU32(sttsPay, 8 + i * 8, sttsRuns[i].count); putU32(sttsPay, 12 + i * 8, sttsRuns[i].delta); }
+    var sttsBox = mkBox('stts', [sttsPay]);
+
+    /* stss — 키프레임(싱크 샘플) 목록. 전부 싱크면 상자 생략 */
+    var syncList = [], allSync = true, anySync = false;
+    for (i = 0; i < samples.length; i++) {
+      if (samples[i].sync) { syncList.push(i + 1); anySync = true; } else allSync = false;
+    }
+    var stssBox = null;
+    if (!allSync) {
+      if (!anySync) syncList = [1];
+      var stssPay = zbytes(8 + syncList.length * 4);
+      putU32(stssPay, 4, syncList.length);
+      for (i = 0; i < syncList.length; i++) putU32(stssPay, 8 + i * 4, syncList[i]);
+      stssBox = mkBox('stss', [stssPay]);
+    }
+
+    /* ctts — 컴포지션 오프셋(있을 때만) */
+    var hasCto = false, negCto = false;
+    for (i = 0; i < samples.length; i++) { if (samples[i].cto) { hasCto = true; if (samples[i].cto < 0) negCto = true; } }
+    var cttsBox = null;
+    if (hasCto) {
+      var cRuns = [];
+      for (i = 0; i < samples.length; i++) {
+        var co = samples[i].cto;
+        if (cRuns.length && cRuns[cRuns.length - 1].cto === co) cRuns[cRuns.length - 1].count++;
+        else cRuns.push({count: 1, cto: co});
+      }
+      var cPay = zbytes(8 + cRuns.length * 8);
+      cPay[0] = negCto ? 1 : 0;
+      putU32(cPay, 4, cRuns.length);
+      for (i = 0; i < cRuns.length; i++) {
+        putU32(cPay, 8 + i * 8, cRuns[i].count);
+        var cv = cRuns[i].cto < 0 ? (cRuns[i].cto + 4294967296) >>> 0 : cRuns[i].cto;
+        putU32(cPay, 12 + i * 8, cv);
+      }
+      cttsBox = mkBox('ctts', [cPay]);
+    }
+
+    /* stsz · stsc · stco(청크 1개에 모든 샘플) */
+    var szPay = zbytes(12 + samples.length * 4);
+    putU32(szPay, 4, 0); putU32(szPay, 8, samples.length);
+    for (i = 0; i < samples.length; i++) putU32(szPay, 12 + i * 4, samples[i].size);
+    var stszBox = mkBox('stsz', [szPay]);
+    var scPay = zbytes(20);
+    putU32(scPay, 4, 1); putU32(scPay, 8, 1); putU32(scPay, 12, samples.length); putU32(scPay, 16, 1);
+    var stscBox = mkBox('stsc', [scPay]);
+    var coPay = zbytes(12);
+    putU32(coPay, 4, 1); putU32(coPay, 8, 0);
+    var stcoBox = mkBox('stco', [coPay]);
+
+    var stblParts = [u8.subarray(stsd.start, stsd.de), sttsBox];
+    if (cttsBox) stblParts.push(cttsBox);
+    if (stssBox) stblParts.push(stssBox);
+    stblParts.push(stscBox, stszBox, stcoBox);
+    var newStbl = mkBox('stbl', stblParts);
+    var newMinf = mkBox('minf', mp4Rebuild(u8, nk, {stbl: newStbl}, null, null));
+
+    var mdhdBuf = mp4CopyBox(u8, mdhd);
+    var mdF = mp4Field(mdhdBuf, mp4Rel(mdhd));
+    mp4WriteField(mdhdBuf, mdF, Math.round(durSec * (mdF.timescale || mediaTs)));
+    var newMdia = mkBox('mdia', mp4Rebuild(u8, dk, {mdhd: mdhdBuf, minf: newMinf}, null, null));
+
+    var tkhdBuf = mp4CopyBox(u8, tkhd);
+    var tkF = mp4TkhdField(tkhdBuf, mp4Rel(tkhd));
+    mp4WriteDur(tkhdBuf, tkF.v, tkF.duOff, Math.round(durSec * movieTs));
+    var newTrak = mkBox('trak', mp4Rebuild(u8, tk, {tkhd: tkhdBuf, mdia: newMdia}, null, null));
+
+    var mvhdBuf = mp4CopyBox(u8, mvhd);
+    var mvF = mp4Field(mvhdBuf, mp4Rel(mvhd));
+    mp4WriteField(mvhdBuf, mvF, Math.round(durSec * (mvF.timescale || movieTs)));
+    var newMoov = mkBox('moov', mp4Rebuild(u8, mk, {mvhd: mvhdBuf, trak: newTrak}, {mvex: true}, null));
+
+    var ftyp = mp4Find(top, 'ftyp');
+    var ftypBytes = ftyp ? u8.subarray(ftyp.start, ftyp.de)
+      : mkBox('ftyp', [new Uint8Array([0x69, 0x73, 0x6f, 0x6d, 0, 0, 2, 0, 0x69, 0x73, 0x6f, 0x6d, 0x69, 0x73, 0x6f, 0x32, 0x6d, 0x70, 0x34, 0x31])]);
+    var mdatParts = [];
+    for (i = 0; i < samples.length; i++) mdatParts.push(u8.subarray(samples[i].off, samples[i].off + samples[i].size));
+    var mdatBody = catBytes(mdatParts);
+    if (8 + mdatBody.length > 0xFFFFFFFF) return null;
+    var mdat = new Uint8Array(8 + mdatBody.length);
+    putU32(mdat, 0, mdat.length);
+    mdat[4] = 0x6d; mdat[5] = 0x64; mdat[6] = 0x61; mdat[7] = 0x74;
+    mdat.set(mdatBody, 8);
+
+    var out = catBytes([ftypBytes, newMoov, mdat]);
+    var chunkOff = ftypBytes.length + newMoov.length + 8;
+    /* stco의 첫 청크 오프셋을 새 mdat 페이로드 위치로 */
+    var stcoAt = -1;
+    for (i = ftypBytes.length + newMoov.length - 4; i >= ftypBytes.length + 4; i--) {
+      if (out[i] === 0x73 && out[i + 1] === 0x74 && out[i + 2] === 0x63 && out[i + 3] === 0x6f) {
+        if (be32(out, i - 4) === 20 && be32(out, i + 8) === 1) { stcoAt = i; break; }
+      }
+    }
+    if (stcoAt < 0) return null;
+    putU32(out, stcoAt + 12, chunkOff);
+    return out;
+  }
+
+  /* 이미 flat인 MP4 — mvhd/tkhd/mdhd/mehd duration 보정 (경과 시간 기준) */
+  function mp4PatchFlatDurations(u8, elapsedMs){
+    var out = new Uint8Array(u8);
+    var top = mp4Boxes(out, 0, out.length), moov = mp4Find(top, 'moov');
+    if (!moov) return out;
+    var mk = mp4Kids(out, moov), mvhd = mp4Find(mk, 'mvhd');
+    if (!mvhd) return out;
+    var mvF = mp4Field(out, mvhd), movieTs = mvF.timescale || 1000;
+    var traks = mp4All(mk, 'trak'), durSec = 0, t;
+    for (t = 0; t < traks.length; t++) {
+      var tk = mp4Kids(out, traks[t]), mdia = mp4Find(tk, 'mdia');
+      if (!mdia) continue;
+      var dk = mp4Kids(out, mdia), mdhd = mp4Find(dk, 'mdhd');
+      if (!mdhd) continue;
+      var mediaTs = mp4Field(out, mdhd).timescale || 1000;
+      var minf = mp4Find(dk, 'minf'), stbl = minf ? mp4Find(mp4Kids(out, minf), 'stbl') : null;
+      var stts = stbl ? mp4Find(mp4Kids(out, stbl), 'stts') : null;
+      var sec = elapsedMs > 0 ? elapsedMs / 1000 : (stts ? mp4ParseStts(out, stts) / mediaTs : 0);
+      if (!(sec > 0)) sec = stts ? mp4ParseStts(out, stts) / mediaTs : 0;
+      if (sec > durSec) durSec = sec;
+      mp4WriteField(out, mp4Field(out, mdhd), Math.round(sec * mediaTs));
+      var tkhd = mp4Find(tk, 'tkhd');
+      if (tkhd) { var tf = mp4TkhdField(out, tkhd); mp4WriteDur(out, tf.v, tf.duOff, Math.round(sec * movieTs)); }
+    }
+    if (!(durSec > 0)) return out;
+    mp4WriteField(out, mvF, Math.round(durSec * movieTs));
+    var mvex = mp4Find(mk, 'mvex');
+    if (mvex) {
+      var mehd = mp4Find(mp4Kids(out, mvex), 'mehd');
+      if (mehd) mp4WriteDur(out, out[mehd.ds] === 1 ? 1 : 0, mehd.ds + 4, Math.round(durSec * movieTs));
+    }
+    return out;
+  }
+
+  /* fMP4인데 평탄화가 안 될 때(멀티 트랙 등) 최후 수단 — duration 보정 + mehd 추가 */
+  function mp4PatchFmp4Durations(u8, elapsedMs){
+    if (!(elapsedMs > 0)) return u8;
+    var top = mp4Boxes(u8, 0, u8.length), moov = mp4Find(top, 'moov');
+    if (!moov) return u8;
+    var body = mp4CopyBox(u8, moov), rel = mp4Rel(moov);
+    var mk = mp4Kids(body, rel), mvhd = mp4Find(mk, 'mvhd');
+    if (!mvhd) return u8;
+    var mvF = mp4Field(body, mvhd), movieTs = mvF.timescale || 1000;
+    var durSec = elapsedMs / 1000;
+    mp4WriteField(body, mvF, Math.round(durSec * movieTs));
+    var traks = mp4All(mk, 'trak'), t, i;
+    for (t = 0; t < traks.length; t++) {
+      var tk = mp4Kids(body, traks[t]), tkhd = mp4Find(tk, 'tkhd'), mdia = mp4Find(tk, 'mdia');
+      if (tkhd) { var tf = mp4TkhdField(body, tkhd); mp4WriteDur(body, tf.v, tf.duOff, Math.round(durSec * movieTs)); }
+      if (mdia) {
+        var mdhd = mp4Find(mp4Kids(body, mdia), 'mdhd');
+        if (mdhd) { var mf = mp4Field(body, mdhd); mp4WriteField(body, mf, Math.round(durSec * (mf.timescale || 1000))); }
+      }
+    }
+    var mvex = mp4Find(mk, 'mvex'), newMoovBody = null;
+    if (mvex) {
+      var mxKids = mp4Kids(body, mvex), mehd = mp4Find(mxKids, 'mehd');
+      var movieTicks = Math.round(durSec * movieTs);
+      if (mehd) {
+        mp4WriteDur(body, body[mehd.ds] === 1 ? 1 : 0, mehd.ds + 4, movieTicks);
+      } else {
+        var mhPay = zbytes(movieTicks > 4294967295 ? 12 : 8);
+        if (movieTicks > 4294967295) { mhPay[0] = 1; putU64(mhPay, 4, movieTicks); }
+        else putU32(mhPay, 4, movieTicks);
+        var mehdBox = mkBox('mehd', [mhPay]);
+        var mvexReplacement = mkBox('mvex', [mehdBox].concat(mp4Rebuild(body, mxKids, null, null, null)));
+        newMoovBody = mkBox('moov', mp4Rebuild(body, mk, {mvex: mvexReplacement}, null, null));
+      }
+    }
+    if (!newMoovBody) newMoovBody = mkBox('moov', body.subarray(rel.ds, rel.de));
+    return catBytes([u8.subarray(0, moov.start), newMoovBody, u8.subarray(moov.de)]);
+  }
+
+  /* ---------- WebM(EBML) Segment/Info/Duration ---------- */
+  function ebmlIdLen(b, i){
+    var f = b[i]; if (!f) return 0;
+    var len = 1, mask = 0x80;
+    while (len <= 4 && !(f & mask)) { mask >>= 1; len++; }
+    return (len <= 4 && i + len <= b.length) ? len : 0;
+  }
+  function ebmlIdVal(b, i, len){ var v = 0, k; for (k = 0; k < len; k++) v = v * 256 + b[i + k]; return v; }
+  function ebmlSize(b, i){
+    var f = b[i]; if (!f) return null;
+    var len = 1, mask = 0x80;
+    while (len <= 8 && !(f & mask)) { mask >>= 1; len++; }
+    if (len > 8 || i + len > b.length) return null;
+    var val = f & (mask - 1), ones = (val === mask - 1), k;
+    for (k = 1; k < len; k++) { val = val * 256 + b[i + k]; if (b[i + k] !== 0xFF) ones = false; }
+    return {len: len, value: val, unknown: ones};
+  }
+  function writeEbmlSize(b, i, width, value){
+    var k, v = value;
+    for (k = width - 1; k >= 0; k--) { b[i + k] = v % 256; v = Math.floor(v / 256); }
+    b[i] |= (0x80 >> (width - 1));
+  }
+  function readUintBE(b, i, n){ var v = 0, k; for (k = 0; k < n; k++) v = v * 256 + b[i + k]; return v; }
+  function writeUintBE(b, i, n, v){ var k; for (k = n - 1; k >= 0; k--) { b[i + k] = v % 256; v = Math.floor(v / 256); } }
+  function ebmlScan(b, start, end){
+    var out = [], i = start;
+    while (i + 2 <= end) {
+      var il = ebmlIdLen(b, i); if (!il) break;
+      var id = ebmlIdVal(b, i, il), sl = ebmlSize(b, i + il);
+      if (!sl) break;
+      var hdr = il + sl.len, ds = i + hdr;
+      var de = sl.unknown ? end : ds + sl.value;
+      if (!sl.unknown && de > end) break;
+      out.push({id: id, pos: i, idLen: il, sizeLen: sl.len, size: sl.value, unknown: sl.unknown, ds: ds, de: de});
+      if (sl.unknown) break;
+      i = de;
+    }
+    return out;
+  }
+  function webmPatchDuration(u8, elapsedMs){
+    if (!(elapsedMs > 0)) return u8;
+    if (!(u8.length > 16 && u8[0] === 0x1A && u8[1] === 0x45 && u8[2] === 0xDF && u8[3] === 0xA3)) return u8;
+    var b = u8, topEls = ebmlScan(b, 0, b.length), seg = null, i;
+    for (i = 0; i < topEls.length; i++) if (topEls[i].id === 0x18538067) { seg = topEls[i]; break; }
+    if (!seg) return u8;
+    var segEnd = seg.unknown ? b.length : seg.de;
+    var lv1 = ebmlScan(b, seg.ds, segEnd), info = null;
+    for (i = 0; i < lv1.length; i++) if (lv1[i].id === 0x1549A966) { info = lv1[i]; break; }
+    if (!info) return u8;
+    var infoKids = ebmlScan(b, info.ds, info.de), scale = 1000000, durEl = null;
+    for (i = 0; i < infoKids.length; i++) {
+      var kid = infoKids[i];
+      if (kid.id === 0x2AD7B1) scale = readUintBE(b, kid.ds, kid.size) || 1000000;
+      if (kid.id === 0x4489) durEl = kid;
+    }
+    if (!(scale > 0)) scale = 1000000;
+    var ticks = elapsedMs * 1000000 / scale;
+    if (durEl) {
+      var out = new Uint8Array(b), dv = new DataView(out.buffer, out.byteOffset, out.byteLength);
+      if (durEl.size === 4) dv.setFloat32(durEl.ds, ticks, false);
+      else if (durEl.size === 8) dv.setFloat64(durEl.ds, ticks, false);
+      else if (durEl.size === 1 || durEl.size === 2) writeUintBE(out, durEl.ds, durEl.size, Math.round(ticks));
+      else return out;
+      return out;
+    }
+    /* Duration이 없으면 Info 끝에 float64 Duration(11바이트)을 넣고 크기·위치를 보정 */
+    var add = 11;
+    var newInfoSize = info.size + add;
+    if (newInfoSize >= Math.pow(2, 7 * info.sizeLen) - 1) return u8;
+    var durBytes = zbytes(add);
+    durBytes[0] = 0x44; durBytes[1] = 0x89; durBytes[2] = 0x88;
+    new DataView(durBytes.buffer).setFloat64(3, ticks, false);
+    var outB = new Uint8Array(b.length + add);
+    outB.set(b.subarray(0, info.de), 0);
+    outB.set(durBytes, info.de);
+    outB.set(b.subarray(info.de), info.de + add);
+    writeEbmlSize(outB, info.pos + info.idLen, info.sizeLen, newInfoSize);
+    if (!seg.unknown) writeEbmlSize(outB, seg.pos + seg.idLen, seg.sizeLen, seg.size + add);
+    /* SeekHead · Cues의 세그먼트 상대 위치를 +add */
+    var threshold = info.de - seg.ds;
+    var segEnd2 = seg.unknown ? outB.length : seg.de + add;
+    var lv1b = ebmlScan(outB, seg.ds, segEnd2);
+    for (i = 0; i < lv1b.length; i++) {
+      var el = lv1b[i];
+      if (el.id === 0x114D9B74) { /* SeekHead */
+        var seeks = ebmlScan(outB, el.ds, el.de), s, q;
+        for (s = 0; s < seeks.length; s++) {
+          if (seeks[s].id !== 0x4DBB) continue;
+          var sKids = ebmlScan(outB, seeks[s].ds, seeks[s].de);
+          for (q = 0; q < sKids.length; q++) {
+            if (sKids[q].id === 0x53AC) {
+              var pv = readUintBE(outB, sKids[q].ds, sKids[q].size);
+              if (pv >= threshold) {
+                var nv = pv + add;
+                if (nv < Math.pow(2, 8 * sKids[q].size)) writeUintBE(outB, sKids[q].ds, sKids[q].size, nv);
+              }
+            }
+          }
+        }
+      } else if (el.id === 0x1C53BB6B) { /* Cues */
+        var cps = ebmlScan(outB, el.ds, el.de), c, d, e;
+        for (c = 0; c < cps.length; c++) {
+          if (cps[c].id !== 0xBB) continue;
+          var cpKids = ebmlScan(outB, cps[c].ds, cps[c].de);
+          for (d = 0; d < cpKids.length; d++) {
+            if (cpKids[d].id !== 0xB7) continue;
+            var tpKids = ebmlScan(outB, cpKids[d].ds, cpKids[d].de);
+            for (e = 0; e < tpKids.length; e++) {
+              if (tpKids[e].id === 0xF1) {
+                var cv = readUintBE(outB, tpKids[e].ds, tpKids[e].size);
+                if (cv >= threshold) {
+                  var ncv = cv + add;
+                  if (ncv < Math.pow(2, 8 * tpKids[e].size)) writeUintBE(outB, tpKids[e].ds, tpKids[e].size, ncv);
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+    return outB;
+  }
+
+  function sniffContainer(b){
+    if (b.length >= 12 && (cc4(b, 4) === 'ftyp' || cc4(b, 4) === 'styp' || cc4(b, 4) === 'moov')) return 'mp4';
+    if (b.length >= 4 && b[0] === 0x1A && b[1] === 0x45 && b[2] === 0xDF && b[3] === 0xA3) return 'webm';
+    return '';
+  }
+  function fixRecordedDuration(u8, mime, elapsedMs){
+    if (!u8 || !u8.length) return u8;
+    var kind = sniffContainer(u8);
+    if (!kind) kind = /mp4/i.test(String(mime || '')) ? 'mp4' : (/webm/i.test(String(mime || '')) ? 'webm' : '');
+    try {
+      if (kind === 'mp4') {
+        var top = mp4Boxes(u8, 0, u8.length);
+        if (mp4All(top, 'moof').length) {
+          var flat = mp4Flatten(u8, elapsedMs);
+          if (flat) return flat;
+          var patched = mp4PatchFmp4Durations(u8, elapsedMs);
+          return patched || u8;
+        }
+        return mp4PatchFlatDurations(u8, elapsedMs);
+      }
+      if (kind === 'webm') return webmPatchDuration(u8, elapsedMs);
+    } catch (e) {}
+    return u8;
+  }
+
 function mount(canvas, options){
   options = options || {};
   var ctx = canvas.getContext('2d');
@@ -540,7 +1051,7 @@ function mount(canvas, options){
       if (S.holdMs <= 0) {
         S.holding = false; S.lastTs = 0;
         var R = S.rec;
-        try { if (R && R.rec.state !== 'inactive') R.rec.stop(); } catch (e) {}
+        try { if (R) { R.stopAt = nowMs(); if (R.rec.state !== 'inactive') R.rec.stop(); } } catch (e) {}
       } else S.raf = requestAnimationFrame(loop);
       return;
     }
@@ -613,7 +1124,7 @@ function mount(canvas, options){
     var mime = pickMime();
     var rec = null;
     try {
-      rec = mime ? new window.MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 8000000})
+      rec = mime ? new window.MediaRecorder(stream, {mimeType: mime, videoBitsPerSecond: 4000000})
                  : new window.MediaRecorder(stream);
     } catch (e) {
       try { rec = new window.MediaRecorder(stream); } catch (e2) { rec = null; }
@@ -623,7 +1134,7 @@ function mount(canvas, options){
       status('영상 녹화를 시작하지 못했어요. 휴대폰 화면 녹화(화면 기록)로 저장해 주세요.');
       return;
     }
-    var R = {rec: rec, stream: stream, chunks: [], aborted: false, mime: rec.mimeType || mime || 'video/webm'};
+    var R = {rec: rec, stream: stream, chunks: [], aborted: false, mime: rec.mimeType || mime || 'video/webm', startedAt: 0, stopAt: 0};
     S.rec = R;
     rec.ondataavailable = function(ev){ if (ev.data && ev.data.size) R.chunks.push(ev.data); };
     rec.onerror = function(){ R.aborted = true; };
@@ -640,29 +1151,49 @@ function mount(canvas, options){
       var ext = extOf(R.mime);
       var kmv = (D > 0 ? D : geo.total) / 1000;
       var name = replayName(meta.date, kmv, ext);
-      try {
-        var blob = new Blob(R.chunks, {type: String(R.mime || '').split(';')[0] || ('video/' + ext)});
-        var url = (window.URL || window.webkitURL).createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = url; a.download = name; a.style.display = 'none';
-        (document.body || document.documentElement).appendChild(a);
-        a.click();
-        setTimeout(function(){ try { a.parentNode.removeChild(a); (window.URL || window.webkitURL).revokeObjectURL(url); } catch (e) {} }, 5000);
-        status('✅ 영상 저장 완료 · ' + name);
-      } catch (e) {
-        status('영상 파일을 만들지 못했어요. 휴대폰 화면 녹화(화면 기록)로 저장해 주세요.');
+      var mimeOut = String(R.mime || '').split(';')[0] || ('video/' + ext);
+      var elapsed = (R.stopAt && R.stopAt > R.startedAt) ? (R.stopAt - R.startedAt) : (nowMs() - R.startedAt);
+      var rawBlob = new Blob(R.chunks, {type: mimeOut});
+      function deliver(blob){
+        try {
+          var url = (window.URL || window.webkitURL).createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url; a.download = name; a.style.display = 'none';
+          (document.body || document.documentElement).appendChild(a);
+          a.click();
+          setTimeout(function(){ try { a.parentNode.removeChild(a); (window.URL || window.webkitURL).revokeObjectURL(url); } catch (e) {} }, 5000);
+          status('✅ 영상 저장 완료 · ' + name);
+        } catch (e) {
+          status('영상 파일을 만들지 못했어요. 휴대폰 화면 녹화(화면 기록)로 저장해 주세요.');
+        }
+        emit();
       }
-      emit();
+      function withFixed(bytes){
+        try {
+          var fixed = fixRecordedDuration(bytes, R.mime, elapsed);
+          if (fixed && fixed.length) return new Blob([fixed], {type: mimeOut});
+        } catch (e) {}
+        return rawBlob;
+      }
+      try {
+        if (rawBlob.arrayBuffer) {
+          rawBlob.arrayBuffer().then(function(ab){ deliver(withFixed(new Uint8Array(ab))); }, function(){ deliver(rawBlob); });
+        } else if (typeof window.FileReader !== 'undefined') {
+          var fr = new window.FileReader();
+          fr.onload = function(){ deliver(withFixed(new Uint8Array(fr.result))); };
+          fr.onerror = function(){ deliver(rawBlob); };
+          fr.readAsArrayBuffer(rawBlob);
+        } else deliver(rawBlob);
+      } catch (e) { deliver(rawBlob); }
     };
     S.speed = 1; S.p = 0; S.holding = false; S.lastTs = 0; S.playing = true;
     render(0, nowMs());
-    try { rec.start(200); } catch (e) {
-      try { rec.start(); } catch (e2) {
-        S.rec = null; S.playing = false; stopStream(stream);
-        status('영상 녹화를 시작하지 못했어요. 휴대폰 화면 녹화(화면 기록)로 저장해 주세요.');
-        emit();
-        return;
-      }
+    R.startedAt = nowMs();
+    try { rec.start(); } catch (e) {
+      S.rec = null; S.playing = false; stopStream(stream);
+      status('영상 녹화를 시작하지 못했어요. 휴대폰 화면 녹화(화면 기록)로 저장해 주세요.');
+      emit();
+      return;
     }
     status('저장 중... 0%');
     emit();
@@ -740,7 +1271,10 @@ function mount(canvas, options){
 }
 
 return {mount: mount, pickMime: pickMime, fmtPace: fmtPace, fmtClock: fmtClock,
-        replayName: replayName, durationMs: DURATION_MS, candidates: MIME_CANDIDATES};
+        replayName: replayName, durationMs: DURATION_MS, candidates: MIME_CANDIDATES,
+        fixRecordedDuration: fixRecordedDuration, sniffContainer: sniffContainer,
+        mp4Flatten: mp4Flatten, mp4PatchFlatDurations: mp4PatchFlatDurations,
+        mp4PatchFmp4Durations: mp4PatchFmp4Durations, webmPatchDuration: webmPatchDuration};
 """
 
 

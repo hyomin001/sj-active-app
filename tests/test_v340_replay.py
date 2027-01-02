@@ -66,14 +66,16 @@ def sample_points(n=41, step_m=4.0, lat0=37.2512, lon0=127.0432):
 
 # ============================================================================ 상수·문서
 def test_version_is_v340_and_readme_lists_replay():
-    assert APP_VERSION == "3.4.0"
+    # v3.4.0 리플레이 기능은 그대로 — 버전은 이어지는 v3.4.1(영상 길이 수정)
+    assert APP_VERSION == "3.4.1"
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
     assert "v3.4.0" in readme
+    assert "v3.4.1" in readme
     assert "경로 리플레이" in readme
     assert "runeveryday_YYYYMMDD_X.XXkm" in readme
     assert "captureStream" in readme and "MediaRecorder" in readme
     const_src = (ROOT / "utils" / "constants.py").read_text(encoding="utf-8")
-    assert "v3.4.0" in const_src
+    assert "v3.4.0" in const_src and "v3.4.1" in const_src
 
 
 def test_design_tokens_match_brand():
@@ -238,7 +240,7 @@ def test_live_done_screen_has_replay_canvas_and_controls():
 
 
 def test_live_panel_carries_replay_engine_and_bumped_version():
-    assert liverun.LIVE_VERSION == "5"
+    assert liverun.LIVE_VERSION == "6"
     html = liverun.panel_html({"id": "u1"}, 3)
     m = re.search(r"var CONF = (\{.*?\});\n", html)
     assert m, "CONF를 찾지 못함"
@@ -298,10 +300,11 @@ def test_live_replay_cancel_stops_recorder_without_download():
     assert "stopStream(R.stream)" in cancel_body
     onstop = js.split("rec.onstop = function(){")[1].split("S.speed = 1; S.p = 0;")[0]
     assert "if (wasAborted || !R.chunks.length)" in onstop
-    # 녹화는 항상 1x로 처음부터 한 번 완주
+    # 녹화는 항상 1x로 처음부터 한 번 완주 · v3.4.1은 timeslice 없이 rec.start()
     rec_body = js.split("function startRecording(){")[1].split("function cancel(){")[0]
     assert "S.speed = 1; S.p = 0;" in rec_body
-    assert "rec.start(200)" in rec_body
+    assert "rec.start();" in rec_body
+    assert "rec.start(200)" not in rec_body
     assert "status('저장 중... 0%')" in rec_body
 
 
@@ -319,7 +322,7 @@ def test_replay_engine_animation_and_hud_contract():
         assert needle in js, needle
     # 캔버스에는 외부 이미지를 그리지 않는다(오염 → captureStream 깨짐 방지)
     assert "drawImage" not in js and "new Image" not in js and "tile" not in js.lower()
-    assert "videoBitsPerSecond: 8000000" in js
+    assert "videoBitsPerSecond: 4000000" in js
 
 
 # ============================================================================ 저장된 기록 화면 (views/runs.py)

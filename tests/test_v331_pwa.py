@@ -57,8 +57,8 @@ def _html_text(at) -> str:
 
 
 def test_version_is_v331():
-    # v3.3.1(PWA 설치·공유) 기능은 그대로 — 버전은 이어지는 v3.4.0(경로 리플레이)
-    assert APP_VERSION == "3.4.0"
+    # v3.3.1(PWA 설치·공유) 기능은 그대로 — 버전은 이어지는 v3.4.1(경로 리플레이 영상 길이 수정)
+    assert APP_VERSION == "3.4.1"
 
 
 def test_install_urls():
